@@ -7,6 +7,11 @@ on:
     paths:
       - "reported/**"
       - "patches/**"
+      - "scripts/**"
+      - ".github/workflows/update-readme.yml"
+
+permissions:
+  contents: read
 
 jobs:
   update-readme:
@@ -25,8 +30,33 @@ jobs:
         with:
           python-version: "3.x"
 
+      - name: Install checksum-verified Texio 0.1.3
+        run: |
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://github.com/Allra-Fintech/texio/releases/download/v0.1.3/texio-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/texio.tar.gz"
+          echo "015a8e6901af38775fcdb75e4e32607019765e4b948176e861c3ba01b772b10e  $RUNNER_TEMP/texio.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/texio-bin"
+          tar -xzf "$RUNNER_TEMP/texio.tar.gz" -C "$RUNNER_TEMP/texio-bin" ./texio
+          test "$("$RUNNER_TEMP/texio-bin/texio" --version)" = 'texio 0.1.3'
+          echo "$RUNNER_TEMP/texio-bin" >> "$GITHUB_PATH"
+
       - name: Update README.md
-        run: python scripts/update_readme.py
+        shell: bash
+        run: |
+          work_dir=$(mktemp -d .readme-update.XXXXXX)
+          trap 'rm -rf "$work_dir"' EXIT
+          cp -p README.md "$work_dir/README.md"
+          texio headings "$work_dir/README.md" --json > "$work_dir/headings.json"
+          for section in Reported Patched; do
+            texio section "$work_dir/README.md" "$section" --body-only > "$work_dir/$section.md"
+          done
+          (cd "$work_dir" && python ../scripts/prepare_readme_sections.py)
+          for section in Reported Patched; do
+            texio replace "$work_dir/README.md" --section "$section" --from "$work_dir/$section.md" --dry-run
+            texio replace "$work_dir/README.md" --section "$section" --from "$work_dir/$section.md" --write
+          done
+          mv "$work_dir/README.md" README.md
 
       - name: Commit and push if README changed
         run: |
