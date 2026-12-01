@@ -71,79 +71,49 @@ def collect_entries(directory: str) -> list:
     return entries
 
 
-TEXIO_VERSION = "texio 0.1.3"
-
-
-def run_texio(*args: str) -> bytes:
-    """Run the pinned CLI; propagate diagnostics and fail without fallback."""
-    result = subprocess.run(
-        [os.environ.get("TEXIO_BINARY", "texio"), *map(str, args)],
-        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+def run_texio(*args) -> bytes:
+    """Use TEXIO_BINARY for a local installation, or texio on PATH."""
+    return subprocess.check_output(
+        [os.environ.get("TEXIO_BINARY", "texio"), *map(str, args)]
     )
-    return result.stdout
-
-
-def validate_section_selections(path: Path) -> None:
-    """Reject missing, duplicate or overlapping target subtrees."""
-    headings = json.loads(run_texio("headings", path, "--json"))
-    targets = []
-    for title in ("Reported", "Patched"):
-        indices = [i for i, heading in enumerate(headings) if heading["title"] == title]
-        if len(indices) != 1:
-            raise ValueError(f"Expected exactly one {title} heading")
-        targets.append(indices[0])
-    first, second = sorted(targets)
-    # A section ends at the next heading of equal or lesser level. If no such
-    # boundary occurs before the other target, their selected bodies overlap.
-    if all(heading["level"] > headings[first]["level"]
-           for heading in headings[first + 1:second + 1]):
-        raise ValueError("Reported and Patched sections must not overlap")
 
 
 def update_readme(reported_entries: list, patched_entries: list) -> None:
-    """Select sections by heading and publish both staged edits together."""
-    if run_texio("--version").decode().strip() != TEXIO_VERSION:
+    """Update the two existing level-two sections on a disposable copy."""
+    if run_texio("--version").decode().strip() != "texio 0.1.3":
         raise ValueError("README updates require Texio 0.1.3")
 
     path = Path(README_PATH)
-    original = path.read_bytes()
-    # Keep prose, separators and nested content from each selected body. This
-    # pattern only selects the generated table *within* a Texio-selected section;
-    # it no longer decides which heading receives which dataset.
-    table_pattern = re.compile(
-        rb"^\| CVE \| Description \| Severity \|\n(?:\|[^\n]*\n?)*", re.MULTILINE
-    )
-    # Same filesystem as README so the final replace is atomic. Texio's two
-    # individual writes are not a transaction; only the scratch file sees them.
-    with tempfile.TemporaryDirectory(prefix=".readme-update-", dir=path.parent) as tmp:
+    # Only publish after both edits succeed; a failed second edit must not
+    # leave the real README partially updated. copy2 preserves its file mode.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "README.md"
         shutil.copy2(path, staged)
-        if staged.read_bytes() != original:
-            raise RuntimeError("README changed while staging; rerun the updater")
-        validate_section_selections(staged)
-        replacements = []
+        headings = json.loads(run_texio("headings", staged, "--json"))
         for heading, entries, folder in (
             ("Reported", reported_entries, "reported"),
             ("Patched", patched_entries, "patches"),
         ):
+            # This repository uses ## Reported and ## Patched. Requiring that
+            # layout also prevents overlapping parent/child selections.
+            selected = [h for h in headings if h["title"] == heading]
+            if selected != [{"level": 2, "title": heading}]:
+                raise ValueError(f"Expected exactly one level-two {heading} heading")
             body = run_texio("section", staged, heading, "--body-only")
-            matches = list(table_pattern.finditer(body))
-            if len(matches) != 1:
-                raise ValueError(f"Expected exactly one CVE table in {heading}")
-            match = matches[0]
-            replacement = Path(tmp) / f"{heading}.md"
-            replacement.write_bytes(
-                body[:match.start()] + build_table(entries, folder).encode() + body[match.end():]
+            # Keep prose, nested notes and separators; only regenerate the
+            # existing table inside the named section, never tables elsewhere.
+            body, count = re.subn(
+                rb"^\| CVE \| Description \| Severity \|\n(?:\|[^\n]*\n?)*",
+                lambda _: build_table(entries, folder).encode(), body, flags=re.MULTILINE,
             )
+            if count != 1:
+                raise ValueError(f"Expected exactly one CVE table in {heading}")
+            replacement = Path(tmp) / "body.md"
+            replacement.write_bytes(body)
             args = ("replace", staged, "--section", heading, "--from", replacement)
-            preview = run_texio(*args, "--dry-run")
-            sys.stdout.write(preview.decode())
-            replacements.append(args)
-        for args in replacements:
+            print(run_texio(*args, "--dry-run").decode(), end="")
             run_texio(*args, "--write")
-        if path.read_bytes() != original:
-            raise RuntimeError("README changed during generation; rerun the updater")
-        if staged.read_bytes() != original:
+        if staged.read_bytes() != path.read_bytes():
             os.replace(staged, path)
 
     print(f"README.md updated: {len(reported_entries)} reported, {len(patched_entries)} patched.")
@@ -158,8 +128,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
-            print(error.stderr.decode(), file=sys.stderr, end="")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)

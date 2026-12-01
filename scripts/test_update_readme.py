@@ -46,7 +46,6 @@ class UpdateReadmeTests(unittest.TestCase):
         with self.assertRaises((ValueError, subprocess.CalledProcessError)):
             self.update()
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(list(self.path.parent.glob(".readme-update-*")), [])
 
     def test_normal_and_reordered_sections_preserve_all_other_bytes(self):
         for reversed_order in (False, True):
@@ -111,22 +110,6 @@ class UpdateReadmeTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.update()
         self.assertEqual(self.path.read_bytes(), before)
-
-    def test_concurrent_readme_edit_is_not_overwritten(self):
-        self.path.write_text(self.document())
-        real_run = updater.run_texio
-        concurrent = b"# Edited by someone else\n"
-
-        def edit_original(*args):
-            result = real_run(*args)
-            if "--write" in args:
-                self.path.write_bytes(concurrent)
-            return result
-
-        with mock.patch.object(updater, "run_texio", side_effect=edit_original):
-            with self.assertRaises(RuntimeError):
-                self.update()
-        self.assertEqual(self.path.read_bytes(), concurrent)
 
     def test_wrong_version_is_rejected(self):
         self.path.write_text(self.document())
