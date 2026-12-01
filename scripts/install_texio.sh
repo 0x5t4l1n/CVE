@@ -6,7 +6,8 @@ set -eu
 install_dir=${1:?Usage: install_texio.sh ABSOLUTE_INSTALL_DIRECTORY}
 archive_dir=$(mktemp -d)
 trap 'rm -rf "$archive_dir"' EXIT HUP INT TERM
-curl --fail --location --silent --show-error --retry 3 \
+curl --proto '=https' --proto-redir '=https' \
+  --fail --location --silent --show-error --retry 3 \
   https://github.com/Allra-Fintech/texio/releases/download/v0.1.3/texio-x86_64-unknown-linux-gnu.tar.gz \
   --output "$archive_dir/texio.tar.gz"
 printf '%s  %s\n' \

@@ -5,6 +5,7 @@ extracts CVE ID, description, and severity, then rewrites the
 Reported and Patched tables in README.md automatically.
 """
 
+import json
 import os
 import re
 import shutil
@@ -82,6 +83,23 @@ def run_texio(*args: str) -> bytes:
     return result.stdout
 
 
+def validate_section_selections(path: Path) -> None:
+    """Reject missing, duplicate or overlapping target subtrees."""
+    headings = json.loads(run_texio("headings", path, "--json"))
+    targets = []
+    for title in ("Reported", "Patched"):
+        indices = [i for i, heading in enumerate(headings) if heading["title"] == title]
+        if len(indices) != 1:
+            raise ValueError(f"Expected exactly one {title} heading")
+        targets.append(indices[0])
+    first, second = sorted(targets)
+    # A section ends at the next heading of equal or lesser level. If no such
+    # boundary occurs before the other target, their selected bodies overlap.
+    if all(heading["level"] > headings[first]["level"]
+           for heading in headings[first + 1:second + 1]):
+        raise ValueError("Reported and Patched sections must not overlap")
+
+
 def update_readme(reported_entries: list, patched_entries: list) -> None:
     """Select sections by heading and publish both staged edits together."""
     if run_texio("--version").decode().strip() != TEXIO_VERSION:
@@ -102,6 +120,7 @@ def update_readme(reported_entries: list, patched_entries: list) -> None:
         shutil.copy2(path, staged)
         if staged.read_bytes() != original:
             raise RuntimeError("README changed while staging; rerun the updater")
+        validate_section_selections(staged)
         replacements = []
         for heading, entries, folder in (
             ("Reported", reported_entries, "reported"),

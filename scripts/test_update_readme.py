@@ -80,6 +80,12 @@ class UpdateReadmeTests(unittest.TestCase):
             with self.subTest(heading=heading, failure="duplicate"):
                 self.assert_refused(self.document() + "\n## " + heading + "\nDuplicate.\n")
 
+    def test_nested_target_sections_are_rejected_without_writing(self):
+        for parent, child in (("Patched", "Reported"), ("Reported", "Patched")):
+            with self.subTest(parent=parent, child=child):
+                content = PREFIX + f"## {parent}\n\nParent prose.\n\n### {child}\n\n" + OLD_TABLE
+                self.assert_refused(content)
+
     def test_missing_or_multiple_tables_leave_original_unchanged(self):
         self.assert_refused(self.document().replace(PATCHED_BODY, "\nNo table.\n"))
         self.assert_refused(self.document().replace(PATCHED_BODY, PATCHED_BODY + OLD_TABLE))
