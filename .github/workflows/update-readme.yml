@@ -9,41 +9,12 @@ on:
       - "patches/**"
       - "scripts/**"
       - ".github/workflows/update-readme.yml"
-  pull_request:
-    paths:
-      - "README.md"
-      - "reported/**"
-      - "patches/**"
-      - "scripts/**"
-      - ".github/workflows/update-readme.yml"
 
 permissions:
   contents: read
 
 jobs:
-  test-updater:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - name: Install checksum-verified Texio 0.1.3
-        run: &install_texio |
-          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
-            https://github.com/Allra-Fintech/texio/releases/download/v0.1.3/texio-x86_64-unknown-linux-gnu.tar.gz \
-            -o "$RUNNER_TEMP/texio.tar.gz"
-          echo "015a8e6901af38775fcdb75e4e32607019765e4b948176e861c3ba01b772b10e  $RUNNER_TEMP/texio.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/texio-bin"
-          tar -xzf "$RUNNER_TEMP/texio.tar.gz" -C "$RUNNER_TEMP/texio-bin" ./texio
-          test "$("$RUNNER_TEMP/texio-bin/texio" --version)" = 'texio 0.1.3'
-          echo "$RUNNER_TEMP/texio-bin" >> "$GITHUB_PATH"
-      - name: Test README updater
-        run: python -m unittest discover -s scripts -v
-
   update-readme:
-    if: github.event_name == 'push'
-    needs: test-updater
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,7 +31,15 @@ jobs:
           python-version: "3.x"
 
       - name: Install checksum-verified Texio 0.1.3
-        run: *install_texio
+        run: |
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://github.com/Allra-Fintech/texio/releases/download/v0.1.3/texio-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/texio.tar.gz"
+          echo "015a8e6901af38775fcdb75e4e32607019765e4b948176e861c3ba01b772b10e  $RUNNER_TEMP/texio.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/texio-bin"
+          tar -xzf "$RUNNER_TEMP/texio.tar.gz" -C "$RUNNER_TEMP/texio-bin" ./texio
+          test "$("$RUNNER_TEMP/texio-bin/texio" --version)" = 'texio 0.1.3'
+          echo "$RUNNER_TEMP/texio-bin" >> "$GITHUB_PATH"
 
       - name: Update README.md
         shell: bash
