@@ -3,24 +3,23 @@
 import json
 from pathlib import Path
 import re
-import sys
 
 from update_readme import REPORTED_DIR, PATCHES_DIR, build_table, collect_entries
 
 
-def main(directory):
-    directory = Path(directory)
-    headings = json.loads((directory / "headings.json").read_bytes())
+def main():
+    headings = json.loads(Path("headings.json").read_bytes())
     for title, source, folder in (
         ("Reported", REPORTED_DIR, "reported"),
         ("Patched", PATCHES_DIR, "patches"),
     ):
         if [h for h in headings if h["title"] == title] != [{"level": 2, "title": title}]:
             raise ValueError(f"Expected exactly one level-two {title} heading")
-        path = directory / f"{title}.md"
+        path = Path(f"{title}.md")
+        table = build_table(collect_entries(source), folder).encode()
         body, count = re.subn(
             rb"^\| CVE \| Description \| Severity \|\n(?:\|[^\n]*\n?)*",
-            lambda _: build_table(collect_entries(source), folder).encode(),
+            lambda _, table=table: table,
             path.read_bytes(), flags=re.MULTILINE,
         )
         if count != 1:
@@ -29,4 +28,4 @@ def main(directory):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()
