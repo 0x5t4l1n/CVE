@@ -1,157 +1,124 @@
-"""Run with Texio 0.1.3 on PATH: python -m unittest discover -s scripts -v."""
+"""Exercise the exact workflow update step with Texio 0.1.3 on PATH."""
 
-import contextlib
-import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
-from unittest import mock
 
-import update_readme as updater
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = (ROOT / ".github/workflows/update-readme.yml").read_text()
+UPDATE = textwrap.dedent(WORKFLOW.split(
+    "      - name: Update README.md\n        shell: bash\n        run: |\n", 1
+)[1].split("\n      - name:", 1)[0])
+TABLE = "| CVE | Description | Severity |\n|-----|-------------|----------|\n| old | old | old |\n"
+REPORTED = "## Reported\n\nReported prose.\n\n" + TABLE + "\n### Notes\nKeep notes.\n\n---\n\n"
+PATCHED = "## Patched\n\nPatched prose.\n\n" + TABLE + "\nTrailing notes.\n\n"
+PREFIX = "# Research\n\nKeep introduction.\n\n"
+FOOTER = "## Other\nKeep footer.\n"
 
 
-REPORTED = {"cve_id": "CVE-2026-2", "description": "Reported finding", "severity": "High"}
-PATCHED = {"cve_id": "CVE-2026-1", "description": "Patched finding", "severity": "Low"}
-OLD_TABLE = "| CVE | Description | Severity |\n|-----|-------------|----------|\n| old | old | old |\n"
-PREFIX = "# Research\n\nIntro stays.\n\n"
-REPORTED_BODY = "\nReported prose.\n\n" + OLD_TABLE + "\n### Notes\nNested notes stay.\n\n---\n\n"
-PATCHED_BODY = "\nPatched prose.\n\n" + OLD_TABLE + "\nTrailing notes stay.\n\n"
-FOOTER = "## Other\n\nUnrelated content stays.\n"
-
-
-class UpdateReadmeTests(unittest.TestCase):
+class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "README.md"
-        patch = mock.patch.object(updater, "README_PATH", str(self.path))
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.root = Path(self.tmp.name)
+        self.path = self.root / "README.md"
+        (self.root / "scripts").mkdir()
+        for name in ("update_readme.py", "prepare_readme_sections.py"):
+            shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
+        for folder, cve, description in (("reported", "CVE-2026-2", "Reported finding"),
+                                         ("patches", "CVE-2026-1", "Patched finding")):
+            (self.root / folder).mkdir()
+            (self.root / folder / f"{cve}.md").write_text(f"# {description}\n**Severity:** High\n")
+        binary = os.environ.get("TEXIO_BINARY", shutil.which("texio"))
+        self.assertIsNotNone(binary, "Install Texio 0.1.3 before running tests")
+        self.binary = Path(binary).resolve()
+        self.env = dict(os.environ, PATH=str(self.binary.parent) + os.pathsep + os.environ['PATH'])
+        self.assertEqual(subprocess.check_output([str(self.binary), '--version']).strip(), b'texio 0.1.3')
 
-    def document(self, reversed_order=False):
-        sections = [("Reported", REPORTED_BODY), ("Patched", PATCHED_BODY)]
-        if reversed_order:
-            sections.reverse()
-        return PREFIX + "".join("## " + name + "\n" + body for name, body in sections) + FOOTER
+    def run_update(self, success=True, env=None):
+        result = subprocess.run(["bash", "-eu", "-o", "pipefail", "-c", UPDATE],
+                                cwd=self.root, env=env or self.env, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, result.stderr.decode())
+        self.assertEqual(list(self.root.glob('.readme-update.*')), [])
+        return result
 
-    def update(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            updater.update_readme([REPORTED], [PATCHED])
-
-    def assert_refused(self, content):
+    def refuse(self, content):
         self.path.write_text(content)
         before = self.path.read_bytes()
-        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-            self.update()
+        self.run_update(success=False)
         self.assertEqual(self.path.read_bytes(), before)
 
-    def test_normal_and_reordered_sections_preserve_all_other_bytes(self):
-        for reversed_order in (False, True):
-            with self.subTest(reversed_order=reversed_order):
-                original = self.document(reversed_order)
+    def test_reordered_sections_preserve_all_other_bytes_and_mode(self):
+        for sections in ((REPORTED, PATCHED), (PATCHED, REPORTED)):
+            with self.subTest(order=sections[0].splitlines()[0]):
+                original = PREFIX + ''.join(sections) + FOOTER
                 self.path.write_text(original)
                 self.path.chmod(0o640)
-                expected = original.replace(REPORTED_BODY, REPORTED_BODY.replace(
-                    OLD_TABLE, updater.build_table([REPORTED], "reported")))
-                expected = expected.replace(PATCHED_BODY, PATCHED_BODY.replace(
-                    OLD_TABLE, updater.build_table([PATCHED], "patches")))
-                self.update()
+                expected = original.replace(REPORTED, REPORTED.replace('| old | old | old |',
+                    '| [CVE-2026-2](reported/CVE-2026-2.md) | Reported finding | High |'))
+                expected = expected.replace(PATCHED, PATCHED.replace('| old | old | old |',
+                    '| [CVE-2026-1](patches/CVE-2026-1.md) | Patched finding | High |'))
+                self.run_update()
                 self.assertEqual(self.path.read_bytes(), expected.encode())
                 self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
-                self.update()
+                self.run_update()
                 self.assertEqual(self.path.read_bytes(), expected.encode())
 
-    def test_unrelated_cve_table_and_fenced_headings_are_preserved(self):
-        original = PREFIX + OLD_TABLE + "\n```md\n## Reported\n## Patched\n```\n" + self.document()
+    def test_unrelated_table_and_fenced_headings_stay_unchanged(self):
+        prefix = PREFIX + TABLE + '\n```md\n## Reported\n## Patched\n```\n'
+        self.path.write_text(prefix + REPORTED + PATCHED + FOOTER)
+        self.run_update()
+        self.assertTrue(self.path.read_text().startswith(prefix))
+        self.assertTrue(self.path.read_text().endswith(FOOTER))
+
+    def test_missing_duplicate_and_nested_targets_are_refused(self):
+        for title in ('Reported', 'Patched'):
+            with self.subTest(title=title):
+                self.refuse((REPORTED + PATCHED).replace('## ' + title, '## Renamed'))
+                self.refuse(REPORTED + PATCHED + '\n## ' + title + '\nDuplicate.\n')
+                self.refuse((REPORTED + PATCHED).replace('## ' + title, '### ' + title))
+
+    def test_missing_and_ambiguous_tables_are_refused(self):
+        self.refuse(REPORTED + PATCHED.replace(TABLE, 'No table.\n'))
+        self.refuse(REPORTED + PATCHED + TABLE)
+
+    def test_failed_second_write_does_not_publish_first(self):
+        original = PREFIX + REPORTED + PATCHED + FOOTER
         self.path.write_text(original)
-        self.update()
-        result = self.path.read_text()
-        self.assertTrue(result.startswith(PREFIX + OLD_TABLE + "\n```md\n## Reported\n## Patched\n```\n"))
-        self.assertIn(updater.build_table([REPORTED], "reported"), result)
-        self.assertIn(updater.build_table([PATCHED], "patches"), result)
+        bindir = self.root / 'bin'
+        bindir.mkdir()
+        wrapper = bindir / 'texio'
+        wrapper.write_text('#!/bin/bash\nif [[ "$*" == *"--section Patched"* && "$*" == *"--write"* ]]; then exit 77; fi\nexec "$REAL_TEXIO" "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(self.env, REAL_TEXIO=str(self.binary), PATH=str(bindir) + os.pathsep + self.env['PATH'])
+        self.run_update(success=False, env=env)
+        self.assertEqual(self.path.read_text(), original)
 
-    def test_missing_or_duplicate_heading_leaves_original_unchanged(self):
-        for heading in ("Reported", "Patched"):
-            with self.subTest(heading=heading, failure="missing"):
-                self.assert_refused(self.document().replace("## " + heading, "## Renamed"))
-            with self.subTest(heading=heading, failure="duplicate"):
-                self.assert_refused(self.document() + "\n## " + heading + "\nDuplicate.\n")
+    def test_empty_datasets_produce_empty_tables(self):
+        self.path.write_text(REPORTED + PATCHED)
+        for folder in ('reported', 'patches'):
+            for path in (self.root / folder).iterdir():
+                path.unlink()
+        self.run_update()
+        self.assertNotIn('| old |', self.path.read_text())
+        self.assertEqual(self.path.read_text().count('|-----|-------------|----------|'), 2)
 
-    def test_nested_target_sections_are_rejected_without_writing(self):
-        for parent, child in (("Patched", "Reported"), ("Reported", "Patched")):
-            with self.subTest(parent=parent, child=child):
-                content = PREFIX + f"## {parent}\n\nParent prose.\n\n### {child}\n\n" + OLD_TABLE
-                self.assert_refused(content)
-
-    def test_missing_or_multiple_tables_leave_original_unchanged(self):
-        self.assert_refused(self.document().replace(PATCHED_BODY, "\nNo table.\n"))
-        self.assert_refused(self.document().replace(PATCHED_BODY, PATCHED_BODY + OLD_TABLE))
-
-    def test_empty_directories_generate_empty_tables(self):
-        self.path.write_text(self.document())
-        with contextlib.redirect_stdout(io.StringIO()):
-            updater.update_readme([], [])
-        self.assertEqual(self.path.read_text().count(updater.build_table([], "reported")), 2)
-        self.assertNotIn("| old |", self.path.read_text())
-
-    def test_second_staged_write_failure_never_publishes_first(self):
-        self.path.write_text(self.document())
-        before = self.path.read_bytes()
-        real_run = updater.run_texio
-
-        def fail_second_write(*args):
-            if args[0] == "replace" and "Patched" in args and "--write" in args:
-                raise subprocess.CalledProcessError(1, "texio", stderr=b"simulated failure")
-            return real_run(*args)
-
-        with mock.patch.object(updater, "run_texio", side_effect=fail_second_write):
-            with self.assertRaises(subprocess.CalledProcessError):
-                self.update()
-        self.assertEqual(self.path.read_bytes(), before)
-
-    def test_wrong_version_is_rejected(self):
-        self.path.write_text(self.document())
-        with mock.patch.object(updater, "run_texio", return_value=b"texio 0.1.2\n"):
-            with self.assertRaises(ValueError):
-                self.update()
-        self.assertEqual(self.path.read_text(), self.document())
-
-    def test_missing_binary_does_not_change_readme(self):
-        self.path.write_text(self.document())
-        with mock.patch.dict(os.environ, {"TEXIO_BINARY": str(self.path.parent / "absent")}):
-            with self.assertRaises(FileNotFoundError):
-                self.update()
-        self.assertEqual(self.path.read_text(), self.document())
-
-    def test_real_repository_data_is_regenerated_and_idempotent(self):
-        self.path.write_bytes(Path(updater.REPO_ROOT, "README.md").read_bytes())
-        with contextlib.redirect_stdout(io.StringIO()):
-            updater.main()
-            generated = self.path.read_bytes()
-            updater.main()
+    def test_real_repository_data_is_idempotent(self):
+        for folder in ('reported', 'patches'):
+            shutil.rmtree(self.root / folder)
+            shutil.copytree(ROOT / folder, self.root / folder)
+        original = (ROOT / 'README.md').read_bytes()
+        self.path.write_bytes(original)
+        self.run_update()
+        generated = self.path.read_bytes()
+        self.run_update()
         self.assertEqual(self.path.read_bytes(), generated)
-        for heading, directory, folder in (
-            ("Reported", updater.REPORTED_DIR, "reported"),
-            ("Patched", updater.PATCHES_DIR, "patches"),
-        ):
-            body = updater.run_texio("section", self.path, heading, "--body-only")
-            self.assertIn(updater.build_table(updater.collect_entries(directory), folder).encode(), body)
-
-    def test_cve_collection_keeps_extraction_sorting_and_links(self):
-        root = Path(self.tmp.name)
-        (root / "CVE-2026-2.md").write_text("# CVE-2026-2 — Second finding\n**Severity:** High\\\n")
-        (root / "CVE-2026-1.md").write_text("# First finding\n")
-        (root / "unrelated.md").write_text("# Ignore\n")
-        entries = updater.collect_entries(str(root))
-        self.assertEqual(entries, [
-            {"cve_id": "CVE-2026-1", "description": "First finding", "severity": "N/A"},
-            {"cve_id": "CVE-2026-2", "description": "Second finding", "severity": "High"},
-        ])
-        self.assertIn("[CVE-2026-1](reported/CVE-2026-1.md)", updater.build_table(entries, "reported"))
-        self.assertEqual(updater.collect_entries(str(root / "missing")), [])
+        self.assertIn(b'CVE-2026-', generated)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

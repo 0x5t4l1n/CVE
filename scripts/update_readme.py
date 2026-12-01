@@ -5,14 +5,9 @@ extracts CVE ID, description, and severity, then rewrites the
 Reported and Patched tables in README.md automatically.
 """
 
-import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 README_PATH = os.path.join(REPO_ROOT, "README.md")
@@ -71,50 +66,38 @@ def collect_entries(directory: str) -> list:
     return entries
 
 
-def run_texio(*args) -> bytes:
-    """Use TEXIO_BINARY for a local installation, or texio on PATH."""
-    return subprocess.check_output(
-        [os.environ.get("TEXIO_BINARY", "texio"), *map(str, args)]
-    )
-
-
 def update_readme(reported_entries: list, patched_entries: list) -> None:
-    """Update the two existing level-two sections on a disposable copy."""
-    if run_texio("--version").decode().strip() != "texio 0.1.3":
-        raise ValueError("README updates require Texio 0.1.3")
+    """Replace the Reported and Patched tables in README.md."""
+    with open(README_PATH, encoding="utf-8") as f:
+        readme = f.read()
 
-    path = Path(README_PATH)
-    # Only publish after both edits succeed; a failed second edit must not
-    # leave the real README partially updated. copy2 preserves its file mode.
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        staged = Path(tmp) / "README.md"
-        shutil.copy2(path, staged)
-        headings = json.loads(run_texio("headings", staged, "--json"))
-        for heading, entries, folder in (
-            ("Reported", reported_entries, "reported"),
-            ("Patched", patched_entries, "patches"),
-        ):
-            # This repository uses ## Reported and ## Patched. Requiring that
-            # layout also prevents overlapping parent/child selections.
-            selected = [h for h in headings if h["title"] == heading]
-            if selected != [{"level": 2, "title": heading}]:
-                raise ValueError(f"Expected exactly one level-two {heading} heading")
-            body = run_texio("section", staged, heading, "--body-only")
-            # Keep prose, nested notes and separators; only regenerate the
-            # existing table inside the named section, never tables elsewhere.
-            body, count = re.subn(
-                rb"^\| CVE \| Description \| Severity \|\n(?:\|[^\n]*\n?)*",
-                lambda _: build_table(entries, folder).encode(), body, flags=re.MULTILINE,
-            )
-            if count != 1:
-                raise ValueError(f"Expected exactly one CVE table in {heading}")
-            replacement = Path(tmp) / "body.md"
-            replacement.write_bytes(body)
-            args = ("replace", staged, "--section", heading, "--from", replacement)
-            print(run_texio(*args, "--dry-run").decode(), end="")
-            run_texio(*args, "--write")
-        if staged.read_bytes() != path.read_bytes():
-            os.replace(staged, path)
+    reported_table = build_table(reported_entries, "reported")
+    patched_table = build_table(patched_entries, "patches")
+
+    # Pattern: the table header row plus every following table row (lines starting with "|").
+    # Stopping at the last row keeps any content after the final table intact.
+    table_pattern = r"(\| CVE \| Description \| Severity \|\n(?:\|.*\n?)*)"
+
+    tables_found = re.findall(table_pattern, readme)
+    if len(tables_found) < 2:
+        print("ERROR: Could not locate both tables in README.md", file=sys.stderr)
+        sys.exit(1)
+
+    # Replace first table occurrence (Reported), then second (Patched)
+    new_readme = readme
+    # Use a counter-based replacement to replace occurrences independently
+    count = [0]
+
+    def replacer(m):
+        count[0] += 1
+        if count[0] == 1:
+            return reported_table
+        return patched_table
+
+    new_readme = re.sub(table_pattern, replacer, readme)
+
+    with open(README_PATH, "w", encoding="utf-8") as f:
+        f.write(new_readme)
 
     print(f"README.md updated: {len(reported_entries)} reported, {len(patched_entries)} patched.")
 
@@ -126,8 +109,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        sys.exit(1)
+    main()
