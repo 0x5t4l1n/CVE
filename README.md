@@ -17,8 +17,7 @@ CVEs that were discovered and reported by Stalin S.
 
 | CVE | Description | Severity |
 |-----|-------------|----------|
-| [CVE-2026-117425](reported/CVE-2026-117425.md) | Windows Path Traversal in `mkdocs serve` Live-Reload Server (MkDocs) | High (7.5) |
-| [CVE-2026-150447](reported/CVE-2026-150447.md) | Denial of Service via Large Array Indices (parse-nested-form-data) | High |
+| [CVE-2026-9506](reported/CVE-2026-9506.md) | Path Traversal Vulnerability (Webkul Bagisto) | High (8.7) |
 | [CVE-2026-19412](reported/CVE-2026-19412.md) | Hardcoded Credentials Vulnerability (CP Plus CP-XR-DE21-S Router) | High |
 | [CVE-2026-29905](reported/CVE-2026-29905.md) | Kirby CMS Persistent DoS via Malformed Image Upload | Medium |
 | [CVE-2026-30081](reported/CVE-2026-30081.md) | Quantum Networks QN-I-470 Cleartext Credential Transmission | Pending |
@@ -29,7 +28,8 @@ CVEs that were discovered and reported by Stalin S.
 | [CVE-2026-55061](reported/CVE-2026-55061.md) | uniget CLI Command Injection via EDITOR Environment Variable | Moderate |
 | [CVE-2026-55062](reported/CVE-2026-55062.md) | uniget CLI Path Traversal via Hook Filename | Moderate |
 | [CVE-2026-59924](reported/CVE-2026-59924.md) | Arbitrary File Read via Path Traversal (Mistune) | Medium (5.9) |
-| [CVE-2026-9506](reported/CVE-2026-9506.md) | Path Traversal Vulnerability (Webkul Bagisto) | High (8.7) |
+| [CVE-2026-117425](reported/CVE-2026-117425.md) | Windows Path Traversal in `mkdocs serve` Live-Reload Server (MkDocs) | High (7.5) |
+| [CVE-2026-150447](reported/CVE-2026-150447.md) | Denial of Service via Large Array Indices (parse-nested-form-data) | High |
 
 ---
 
