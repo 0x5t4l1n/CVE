@@ -1,41 +1,59 @@
-name: Auto-update README on CVE changes
+name: Auto-update README index
 
+# Regenerates the README index whenever a Markdown report is added, modified
+# or deleted in reported/, advisories/ or patches/ on main.
+#
+# Loop safety: the bot only commits README.md, which is NOT in the paths
+# filter below, so its commit cannot retrigger this workflow. (Pushes made
+# with the default GITHUB_TOKEN also never trigger new workflow runs.)
 on:
   push:
     branches:
       - main
     paths:
-      - "reported/**"
-      - "patches/**"
+      - "reported/*.md"
+      - "advisories/*.md"
+      - "patches/*.md"
+      - "scripts/update_readme.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialise runs so two quick pushes cannot race on the README commit.
+concurrency:
+  group: update-readme
+  cancel-in-progress: false
 
 jobs:
   update-readme:
+    # workflow_dispatch can be started from any branch; only ever write to main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
+      - name: Run generator tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
 
       - name: Update README.md
-        run: python scripts/update_readme.py
+        run: python3 scripts/update_readme.py
 
       - name: Commit and push if README changed
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add README.md
-          if git diff --cached --quiet; then
-            echo "No changes to README.md — skipping commit."
-          else
-            git commit -m "docs: auto-update README CVE tables"
-            git push
+          if git diff --quiet -- README.md; then
+            echo "No changes to README.md - skipping commit."
+            exit 0
           fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs: auto-update README index"
+          # Rebase in case main moved while this job was running.
+          git pull --rebase origin main
+          git push origin HEAD:main
