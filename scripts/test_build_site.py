@@ -415,6 +415,18 @@ class SeoFeedImageTests(SiteBase):
             self.assertIn('href="mailto:w4nn4d133@gmail.com?subject=Content%20removal%20request"', text, path.name)
             self.assertIn("Content removal:", text, path.name)
 
+    def test_content_removal_policy_page_and_security_section(self):
+        self.build_site()
+        page = self.read("content-removal.html")
+        self.assertIn("Content Removal Policy", page)
+        self.assertEqual(Page(page).h1, 1)
+        self.assertIn("contact address shown in the footer", page)
+        sec = self.read("security.html")
+        self.assertIn('id="content-removal"', sec)
+        self.assertIn(self.SITE + "/content-removal.html", self.read("sitemap.xml"))
+        for path in self.out.rglob("*.html"):
+            self.assertIn("content-removal.html", path.read_text(encoding="utf-8"), path.name)
+
     def test_default_site_url_and_helpers(self):
         self.assertEqual(bs.default_site_url("0x5t4l1n/CVE"), "https://0x5t4l1n.github.io/CVE")
         self.assertEqual(bs.default_site_url("me/me.github.io"), "https://me.github.io")

@@ -361,6 +361,7 @@ def nav_html(root: str, current: str) -> str:
         ("advisories/index.html", "Security Advisories", "advisories"),
         ("patches/index.html", "Patched", "patches"),
         ("security.html", "Security Policy", "security"),
+        ("content-removal.html", "Content Removal", "removal"),
     ]
     out = []
     for href, label, key in items:
@@ -383,6 +384,7 @@ def side_menu(root: str, ctx: Ctx, current: str) -> str:
         f'{img(root, "icon-lock.svg", 32, 32)}</a></li>'
     )
     text = (
+        f'<li><a href="{root}content-removal.html">Content removal</a></li>'
         f'<li><a href="{root}sitemap.html">Sitemap</a></li>'
         f'<li><a href="{esc(ctx.repo_url)}">Source on GitHub</a></li>'
         f'<li><a href="{root}feed.xml">RSS feed</a></li>'
@@ -609,7 +611,7 @@ def build_security(ctx: Ctx, data: dict, text: str) -> str:
         f'<div class="cols">{side_menu(root, ctx, "security")}<main id="content" tabindex="-1">'
         '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Security Policy</p>'
         f'<h1 class="welcome">{img(root, "icon-lock.svg", 32, 32)}<span>{esc(heading)}</span></h1>'
-        f'<article class="prose">{render_markdown(text, "", root, ctx)}</article></main></div>'
+        f'<article class="prose">{render_markdown(text, "", root, ctx)}{removal_policy_html(ctx)}</article></main></div>'
     )
     return wrap_page(
         ctx, title=f"Security Policy | {SITE_NAME}", description="How to report a vulnerability responsibly: contact e-mail address and PGP key.",
@@ -617,6 +619,47 @@ def build_security(ctx: Ctx, data: dict, text: str) -> str:
         ld=[{"@type": "WebPage", "name": "Security Policy", "url": ctx.abs("security.html"),
              "isPartOf": {"@id": ctx.abs("") + "#website"}},
             breadcrumb_ld(ctx, [("Home", ""), ("Security Policy", "security.html")])],
+    )
+
+
+def removal_policy_html(ctx: Ctx, level: str = "h2") -> str:
+    """Content removal policy text, shared by its own page and the Security Policy page.
+
+    It points to the contact address shown in the page footer instead of repeating it.
+    """
+    return (
+        f'<{level} id="content-removal">Content removal requests</{level}>'
+        "<p>This site is a personal archive of vulnerability disclosures, security advisories and patches published by "
+        f"{esc(AUTHOR_NAME)}. If you are named in an entry, or you maintain an affected product, you can ask for an entry to be "
+        "corrected or removed.</p>"
+        "<p>Send an e-mail to the contact address shown in the footer of every page and include:</p>"
+        "<ul><li>the address (URL) of the page;</li>"
+        "<li>what you want changed or removed;</li>"
+        "<li>the reason, for example inaccurate details, a fix that makes the entry outdated, or a privacy concern;</li>"
+        "<li>how to reach you, and your connection to the product or entry.</li></ul>"
+        "<p>Each request is read and reviewed by the site owner. An entry is corrected, updated or removed when the request "
+        "is justified. Entries are generated from the files in the "
+        f'<a href="{esc(ctx.repo_url)}">source repository</a>, so the change is made there and the site rebuilds itself.</p>'
+    )
+
+
+def build_removal(ctx: Ctx, data: dict) -> str:
+    root = ""
+    body = (
+        f'<div class="cols">{side_menu(root, ctx, "removal")}<main id="content" tabindex="-1">'
+        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Content Removal</p>'
+        f'<h1 class="welcome">{img(root, "icon-doc.svg", 32, 32)}<span>Content Removal Policy</span></h1>'
+        f'<article class="prose">{removal_policy_html(ctx)}'
+        '<p>To report a security problem in one of my projects, use the <a href="security.html">Security Policy</a> instead.</p>'
+        "</article></main></div>"
+    )
+    return wrap_page(
+        ctx, title=f"Content Removal Policy | {SITE_NAME}",
+        description="How to ask for an entry on this site to be corrected or removed, and what to include in the request.",
+        root=root, current="removal", body=body, path="content-removal.html",
+        ld=[{"@type": "WebPage", "name": "Content Removal Policy", "url": ctx.abs("content-removal.html"),
+             "isPartOf": {"@id": ctx.abs("") + "#website"}},
+            breadcrumb_ld(ctx, [("Home", ""), ("Content Removal Policy", "content-removal.html")])],
     )
 
 
@@ -634,6 +677,7 @@ def build_sitemap_page(ctx: Ctx, data: dict) -> str:
         f'<div class="cols">{side_menu(root, ctx, "sitemap")}<main id="content" tabindex="-1">'
         '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Sitemap</p>'
         '<h1 class="welcome"><span>Sitemap</span></h1>'
+        '<p><a href="security.html">Security Policy</a> | <a href="content-removal.html">Content Removal Policy</a></p>'
         '<p>Machine-readable versions: <a href="sitemap.xml">sitemap.xml</a>, <a href="feed.xml">RSS feed</a>, '
         '<a href="feed.json">JSON feed</a>.</p>'
         f'<article class="prose">{"".join(groups)}</article></main></div>'
@@ -809,10 +853,11 @@ def build(root_dir: Path, out: Path, ctx: Ctx) -> dict:
 
     newest = max((e["when"] for v in data.values() for e in v), default="")
     _, sec_mod = git_dates(root_dir, "SECURITY.md")
-    pages: list[tuple[str, str]] = [("index.html", newest), ("security.html", sec_mod), ("sitemap.html", newest)]
+    pages: list[tuple[str, str]] = [("index.html", newest), ("security.html", sec_mod), ("sitemap.html", newest), ("content-removal.html", "")]
     write(out, "index.html", build_home(ctx, data, readme))
     write(out, "security.html", build_security(ctx, data, security))
     write(out, "sitemap.html", build_sitemap_page(ctx, data))
+    write(out, "content-removal.html", build_removal(ctx, data))
     write(out, "404.html", build_404(ctx, data))
     for s in SECTIONS:
         entries = data[s["key"]]
