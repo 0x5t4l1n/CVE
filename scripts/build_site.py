@@ -53,7 +53,7 @@ DEFAULT_REPO = "0x5t4l1n/CVE"
 MARKER = ".cve-site-build"
 SITE_NAME = "CVE Research"
 AUTHOR_NAME = "Stalin S"
-CONTACT_EMAIL = "w4nn4d133@gmail.com"  # content removal and general contact
+CONTACT_EMAIL = "support@w4nn4d13.in"  # content removal and general contact (Cloudflare Email Routing)
 TAGLINE = "Vulnerability Disclosures and Security Advisories"
 SITE_DESCRIPTION = "CVE disclosures, security advisories and patches by Stalin S (0x5t4l1n)."
 OG_IMAGE = "static/img/og-image.png"
@@ -625,14 +625,14 @@ def build_security(ctx: Ctx, data: dict, text: str) -> str:
 def removal_policy_html(ctx: Ctx, level: str = "h2") -> str:
     """Content removal policy text, shared by its own page and the Security Policy page.
 
-    It points to the contact address shown in the page footer instead of repeating it.
     """
+    mail = esc(CONTACT_EMAIL)
     return (
         f'<{level} id="content-removal">Content removal requests</{level}>'
         "<p>This site is a personal archive of vulnerability disclosures, security advisories and patches published by "
         f"{esc(AUTHOR_NAME)}. If you are named in an entry, or you maintain an affected product, you can ask for an entry to be "
         "corrected or removed.</p>"
-        "<p>Send an e-mail to the contact address shown in the footer of every page and include:</p>"
+        f'<p>Send an e-mail to <a href="mailto:{mail}?subject=Content%20removal%20request">{mail}</a> and include:</p>'
         "<ul><li>the address (URL) of the page;</li>"
         "<li>what you want changed or removed;</li>"
         "<li>the reason, for example inaccurate details, a fix that makes the entry outdated, or a privacy concern;</li>"

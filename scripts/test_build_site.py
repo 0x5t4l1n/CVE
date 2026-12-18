@@ -412,7 +412,8 @@ class SeoFeedImageTests(SiteBase):
         self.build_site()
         for path in self.out.rglob("*.html"):
             text = path.read_text(encoding="utf-8")
-            self.assertIn('href="mailto:w4nn4d133@gmail.com?subject=Content%20removal%20request"', text, path.name)
+            self.assertIn('href="mailto:support@w4nn4d13.in?subject=Content%20removal%20request"', text, path.name)
+            self.assertNotIn("gmail.com", text, path.name)
             self.assertIn("Content removal:", text, path.name)
 
     def test_content_removal_policy_page_and_security_section(self):
@@ -420,7 +421,7 @@ class SeoFeedImageTests(SiteBase):
         page = self.read("content-removal.html")
         self.assertIn("Content Removal Policy", page)
         self.assertEqual(Page(page).h1, 1)
-        self.assertIn("contact address shown in the footer", page)
+        self.assertIn('href="mailto:support@w4nn4d13.in?subject=Content%20removal%20request"', page)
         sec = self.read("security.html")
         self.assertIn('id="content-removal"', sec)
         self.assertIn(self.SITE + "/content-removal.html", self.read("sitemap.xml"))
