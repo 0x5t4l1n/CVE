@@ -39,7 +39,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run generator tests
-        run: python3 -m unittest discover -s scripts -p "test_*.py"
+        run: python3 -m unittest discover -s scripts -p "test_update_readme.py"
 
       - name: Update README.md
         run: python3 scripts/update_readme.py

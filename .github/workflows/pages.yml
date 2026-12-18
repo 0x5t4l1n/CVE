@@ -1,0 +1,76 @@
+name: Deploy site to GitHub Pages
+
+# Rebuilds and redeploys the website whenever report content, the README/SECURITY
+# text, or the site sources change on main. The site is generated from the same
+# Markdown files as the README index, so the two never drift apart.
+#
+# Note: the README-index bot commit (update-readme.yml) does not need to trigger
+# this workflow: the site is built from the report files themselves, which
+# already triggered this run.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "reported/**"
+      - "advisories/**"
+      - "patches/**"
+      - "README.md"
+      - "SECURITY.md"
+      - "site/**"
+      - "scripts/build_site.py"
+      - "scripts/update_readme.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: python3 -m pip install --disable-pip-version-check -r site/requirements.txt
+
+      - name: Run tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Build site
+        env:
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}/
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 scripts/build_site.py --branch main
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -47,7 +47,7 @@ Both functions were compiled verbatim from the source at `639936e` into a test p
 | Control | one section, `PointerToRawData=0x200`, `SizeOfRawData=0x200` | returns TRUE, 5 regions, all hash without a fault |
 | 1 | `PointerToRawData=0x7FFFF000`, `SizeOfRawData=0x1000` | `EXCEPTION_ACCESS_VIOLATION` when reading the first region |
 | 2 | `FindResourceRva`, `OffsetToData=0x80000000` | exit `0xC00000FD` (`STATUS_STACK_OVERFLOW`) |
-| 3 | `FindResourceRva`, `OffsetToData=0x80000000\|0x7FFFF000` | `EXCEPTION_ACCESS_VIOLATION` |
+| 3 | `FindResourceRva`, `OffsetToData=0xFFFFF000` (`0x80000000` combined with `0x7FFFF000`) | `EXCEPTION_ACCESS_VIOLATION` |
 
 **Not verified:** the tampered ISO was not run end to end through a full elevated Rufus 4.16. The chain from ISO scan to these functions (`ImageScanThread` → `GetBootladerInfo` → `IsBootloaderRevoked` → `PE256Buffer` / `IsRevokedBySvn`) comes from reading the source, plus the tests on the functions themselves.
 

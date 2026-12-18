@@ -58,3 +58,20 @@ The generator is idempotent: a second run changes nothing. If a marker is missin
 ## Removing a report
 
 Delete the Markdown file and push. The next workflow run removes its row.
+
+## The website (GitHub Pages)
+
+The site is built from the same Markdown files, so adding, editing or deleting a report also updates the website. No extra step is needed.
+
+- Workflow: **Deploy site to GitHub Pages** (`.github/workflows/pages.yml`). It runs on pushes to `main` that touch `reported/`, `advisories/`, `patches/`, `README.md`, `SECURITY.md` or `site/`, and can be started manually.
+- The home page "About" text is the intro of `README.md` (the text under the title, up to the first `---`). Edit the README intro and the site follows.
+- Design and templates live in `site/` (`templates/base.html`, `static/style.css`, `static/app.js`). The generator is `scripts/build_site.py`.
+- Preview locally:
+
+  ```bash
+  pip install -r site/requirements.txt
+  python scripts/build_site.py --base /
+  python -m http.server 8000 --directory _site   # open http://127.0.0.1:8000
+  ```
+
+One-time setup: in the repository go to **Settings → Pages** and set **Source** to **GitHub Actions**.
