@@ -176,6 +176,7 @@ table.meta td { padding: 3px 8px; border: 1px solid var(--line); }
 .footer { background: var(--grey-light); border-top: 1px solid var(--line); padding: 8px 14px; text-align: center; font-size: .75rem; }
 .footer p { margin: 4px 0; }
 .footer-links { font-weight: bold; }
+.removal { border-top: 1px dotted var(--line); padding-top: 6px; }
 
 @media (max-width: 800px) {
   .cols { grid-template-columns: minmax(0, 1fr); }

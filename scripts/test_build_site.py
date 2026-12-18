@@ -408,6 +408,13 @@ class SeoFeedImageTests(SiteBase):
         feed = json.loads(self.read("feed.json"))
         self.assertEqual(feed["items"][0]["date_published"], "2026-05-04T00:00:00Z")
 
+    def test_content_removal_contact_on_every_page(self):
+        self.build_site()
+        for path in self.out.rglob("*.html"):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn('href="mailto:w4nn4d133@gmail.com?subject=Content%20removal%20request"', text, path.name)
+            self.assertIn("Content removal:", text, path.name)
+
     def test_default_site_url_and_helpers(self):
         self.assertEqual(bs.default_site_url("0x5t4l1n/CVE"), "https://0x5t4l1n.github.io/CVE")
         self.assertEqual(bs.default_site_url("me/me.github.io"), "https://me.github.io")

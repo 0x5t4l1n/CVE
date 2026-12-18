@@ -53,6 +53,7 @@ DEFAULT_REPO = "0x5t4l1n/CVE"
 MARKER = ".cve-site-build"
 SITE_NAME = "CVE Research"
 AUTHOR_NAME = "Stalin S"
+CONTACT_EMAIL = "w4nn4d133@gmail.com"  # content removal and general contact
 TAGLINE = "Vulnerability Disclosures and Security Advisories"
 SITE_DESCRIPTION = "CVE disclosures, security advisories and patches by Stalin S (0x5t4l1n)."
 OG_IMAGE = "static/img/og-image.png"
@@ -441,6 +442,7 @@ def wrap_page(
             "nav": nav_html(root, current),
             "body": body,
             "built": ctx.built,
+            "contact": CONTACT_EMAIL,
         },
     )
 
