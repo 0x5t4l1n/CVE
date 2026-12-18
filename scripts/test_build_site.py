@@ -130,11 +130,52 @@ class SiteTests(unittest.TestCase):
         self.build(site_url="https://owner.github.io/repo")
         self.assertIn("https://owner.github.io/repo/reported/CVE-2026-1.html", self.read("sitemap.xml"))
 
-    def test_404_and_ticker_use_base_path(self):
-        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "A"))
+    def test_404_uses_base_path(self):
         self.build(base="/CVE")
         self.assertIn('href="/CVE/index.html"', self.read("404.html"))
-        self.assertIn('href="/CVE/reported/CVE-2026-1.html"', self.read("index.html"))
+
+    def test_no_theme_toggle_and_font_buttons_present(self):
+        self.build()
+        page = self.read("index.html")
+        self.assertNotIn("theme-toggle", page)
+        self.assertEqual(page.count("data-font="), 3)
+        self.assertNotIn("data-theme", page)
+
+    def test_list_page_has_labelled_working_controls(self):
+        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "A"))
+        self.build()
+        page = self.read("reported/index.html")
+        for control in ("filter-q", "filter-sev", "filter-reset", "filter-count"):
+            self.assertIn(f'id="{control}"', page)
+        self.assertIn('<label for="filter-q">', page)
+        self.assertIn('<label for="filter-sev">', page)
+
+    def test_security_page_links_email_and_url(self):
+        (self.root / "SECURITY.md").write_text(
+            "# Security\n\nEmail: me@example.com\n\nKey:\nhttps://keys.example.org/vks/v1/by-fingerprint/ABC\n",
+            encoding="utf-8",
+        )
+        self.build()
+        page = self.read("security.html")
+        self.assertIn('<a href="mailto:me@example.com">me@example.com</a>', page)
+        self.assertIn('<a href="https://keys.example.org/vks/v1/by-fingerprint/ABC">', page)
+
+    def test_linkify_leaves_existing_links_and_code_alone(self):
+        src = '<p><a href="https://a.com">https://a.com</a> <code>x@y.com</code></p><pre>https://b.com</pre>'
+        self.assertEqual(bs.linkify(src), src)
+        self.assertEqual(
+            bs.linkify("<p>see https://c.com/x.</p>"),
+            '<p>see <a href="https://c.com/x">https://c.com/x</a>.</p>',
+        )
+
+    def test_every_page_has_skip_link_title_and_lang(self):
+        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "A"))
+        self.build()
+        for page in self.out.rglob("*.html"):
+            text = page.read_text(encoding="utf-8")
+            self.assertIn('<html lang="en">', text, page)
+            self.assertIn('href="#content"', text, page)
+            self.assertRegex(text, r"<title>[^<]+</title>", page)
 
     def test_inline_keeps_underscores_and_code(self):
         self.assertEqual(bs.inline("efi_image_parse() `x<y`"), "efi_image_parse() <code>x&lt;y</code>")

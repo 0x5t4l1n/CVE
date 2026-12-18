@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CVE Research logo">
-  <path d="M32 3 8 12v18c0 15 10 27 24 31 14-4 24-16 24-31V12L32 3z" fill="#0b2a4a" stroke="#f2b134" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M32 11 15 17.5V30c0 11 7 20 17 23.5C42 50 49 41 49 30V17.5L32 11z" fill="#1f5fa8"/>
-  <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <ellipse cx="32" cy="33" rx="6.5" ry="9"/>
-    <path d="M32 24v18M25.5 31 19 28M25.5 36 19 39M38.5 31 45 28M38.5 36 45 39M28 24.5 25 20M36 24.5 39 20"/>
-  </g>
-</svg>

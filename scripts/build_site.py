@@ -65,6 +65,10 @@ _SEV_RE = re.compile(r"\s*(critical|high|moderate|medium|low|pending)", re.IGNOR
 _PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
 _URLISH_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
 _ATTR_RE = re.compile(r'\b(href|src)="([^"]*)"')
+_TAG_RE = re.compile(r"(<[^>]+>)")
+_LINKIFY_RE = re.compile(
+    r"(https?://[^\s<>\"')]+[^\s<>\"')\.,;:!?])|([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)"
+)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -109,6 +113,35 @@ def short(text: str, n: int = 160) -> str:
     return text
 
 
+def linkify(rendered: str) -> str:
+    """Turn bare URLs and e-mail addresses in text into real links.
+
+    Text inside <a>, <code>, <pre> and <script> is left alone.
+    """
+    out, skip = [], 0
+    for part in _TAG_RE.split(rendered):
+        if part.startswith("<"):
+            m = re.match(r"<(/?)(a|code|pre|script)\b", part, re.IGNORECASE)
+            if m:
+                skip += -1 if m.group(1) else 1
+                skip = max(skip, 0)
+            out.append(part)
+            continue
+        if skip:
+            out.append(part)
+            continue
+
+        def repl(m: re.Match) -> str:
+            if m.group(1):
+                url = m.group(1)
+                return f'<a href="{url}">{url}</a>'
+            mail = m.group(2)
+            return f'<a href="mailto:{mail}">{mail}</a>'
+
+        out.append(_LINKIFY_RE.sub(repl, part))
+    return "".join(out)
+
+
 # --------------------------------------------------------------------------- markdown
 
 
@@ -133,7 +166,7 @@ def render_markdown(text: str, src_dir: str, root: str, ctx: Ctx) -> str:
     the file on GitHub, because the site only publishes rendered reports.
     """
     md = markdown.Markdown(extensions=["tables", "fenced_code", "sane_lists", "nl2br"])
-    rendered = md.convert(text)
+    rendered = linkify(md.convert(text))
 
     def fix(m: re.Match) -> str:
         attr, value = m.group(1), html.unescape(m.group(2))
@@ -196,32 +229,32 @@ def quick_links(root: str, ctx: Ctx, current: str) -> str:
     items += [
         li(f"{root}security.html", "Security policy", "security"),
         li(f"{root}sitemap.html", "Sitemap", "sitemap"),
-        li(ctx.repo_url, "Source repository"),
-        li("https://github.com/0x5t4l1n", "GitHub profile"),
+        li(ctx.repo_url, "Source on GitHub"),
     ]
     return (
-        '<aside aria-label="Quick links"><div class="panel"><h2>Quick links</h2>'
-        f'<ul class="linklist">{"".join(items)}</ul></div></aside>'
+        '<aside aria-label="Quick links"><div class="box"><h2>Quick Links</h2>'
+        f'<ul class="menu">{"".join(items)}</ul></div></aside>'
     )
 
 
-def latest_panel(title: str, entries: list, section: str, root: str, ctx: Ctx, limit: int = 5) -> str:
+def latest_box(title: str, entries: list, section: str, root: str, ctx: Ctx, limit: int = 5) -> str:
     if not entries:
-        return f'<div class="panel"><h2>{esc(title)}</h2><div class="panel-body empty">No entries yet.</div></div>'
+        return f'<div class="box"><h2>{esc(title)}</h2><div class="box-body">No entries yet.</div></div>'
     items = []
     for e in entries[:limit]:
         href = f"{root}{section}/{quote(ctx.slugs[(section, e['id'])])}.html"
+        date = f" ({esc(e['date'])})" if e["date"] else ""
         items.append(
-            f'<li><a class="id" href="{href}">{esc(e["id"])}</a>'
+            f'<li><a href="{href}">{esc(e["id"])}</a>{date}'
             f'<span class="desc">{inline(short(e["description"], 110))}</span></li>'
         )
     return (
-        f'<div class="panel"><h2>{esc(title)}</h2><ul class="latest">{"".join(items)}</ul>'
-        f'<div class="more"><a href="{root}{section}/index.html">[More &raquo;]</a></div></div>'
+        f'<div class="box"><h2>{esc(title)}</h2><ul class="newlist">{"".join(items)}</ul>'
+        f'<div class="more"><a href="{root}{section}/index.html">More...</a></div></div>'
     )
 
 
-def wrap_page(ctx: Ctx, *, title: str, description: str, root: str, current: str, body: str, ticker: str) -> str:
+def wrap_page(ctx: Ctx, *, title: str, description: str, root: str, current: str, body: str) -> str:
     base = (SITE_SRC / "templates" / "base.html").read_text(encoding="utf-8")
     return fill(
         base,
@@ -231,81 +264,51 @@ def wrap_page(ctx: Ctx, *, title: str, description: str, root: str, current: str
             "root": root,
             "repo_url": ctx.repo_url,
             "nav": nav_html(root, current),
-            "ticker": ticker,
             "body": body,
             "built": ctx.built,
         },
     )
 
 
-def ticker_html(data: dict, ctx: Ctx) -> str:
-    parts = []
-    for section in ("advisories", "reported"):
-        if data[section]:
-            e = data[section][0]
-            href = f"{ctx.slugs[(section, e['id'])]}.html"
-            parts.append(
-                f'<a href="{section}/{quote(href)}">{esc(e["id"])}</a> &mdash; {inline(short(e["description"], 90))}'
-            )
-    # The ticker lives on every page, so links are made absolute to the site base.
-    text = " &nbsp;|&nbsp; ".join(parts) or "Welcome to CVE Research."
-    return text.replace('href="', f'href="{ctx.base}')
-
-
-def recent_table(data: dict, ctx: Ctx, limit: int = 6) -> str:
-    entries = data["reported"][:limit]
-    if not entries:
-        return ""
-    rows = "".join(
-        f'<tr><td class="id"><a href="reported/{quote(ctx.slugs[("reported", e["id"])])}.html">{esc(e["id"])}</a></td>'
-        f'<td>{inline(e["description"])}</td>'
-        f'<td class="sev"><span class="badge sev-{sev_class(e["severity"])}">{esc(e["severity"])}</span></td></tr>'
-        for e in entries
-    )
-    return (
-        '<section class="panel" aria-labelledby="recent"><h2 id="recent">Recent disclosures</h2>'
-        '<div class="tablewrap"><table class="data"><thead><tr><th scope="col">CVE</th>'
-        '<th scope="col">Description</th><th scope="col">Severity</th></tr></thead>'
-        f"<tbody>{rows}</tbody></table></div>"
-        '<div class="more"><a href="reported/index.html">[More &raquo;]</a></div></section>'
-    )
+def sev_cell(severity: str) -> str:
+    return f'<span class="sev-{sev_class(severity)}">{esc(severity)}</span>'
 
 
 def build_home(ctx: Ctx, data: dict, readme: str) -> str:
     root = ""
     intro = render_markdown(readme_intro(readme), "", root, ctx)
-    stats = "".join(
-        f'<a class="stat" href="{s["key"]}/index.html"><b>{len(data[s["key"]])}</b><span>{esc(s["title"])}</span></a>'
+    glance = "".join(
+        f'<tr><td><a href="{s["key"]}/index.html">{esc(s["title"])}</a></td><td>{len(data[s["key"]])}</td></tr>'
         for s in SECTIONS
     )
     center = (
-        f'<div class="stats">{stats}</div>'
-        '<section class="panel" aria-labelledby="about"><h2 id="about">About this site</h2>'
-        f'<div class="panel-body prose-inline">{intro}</div></section>'
-        + recent_table(data, ctx)
-        + '<section class="panel"><h2>Report a vulnerability</h2><div class="panel-body">'
+        '<section class="box" aria-labelledby="about"><h2 id="about">About this site</h2>'
+        f'<div class="box-body prose-inline">{intro}</div></section>'
+        '<section class="box" aria-labelledby="glance"><h2 id="glance">Contents at a glance</h2>'
+        '<div class="box-body"><table class="data"><thead><tr><th scope="col">Section</th>'
+        f'<th scope="col">Entries</th></tr></thead><tbody>{glance}</tbody></table></div></section>'
+        '<section class="box" aria-labelledby="report"><h2 id="report">Report a vulnerability</h2><div class="box-body">'
         "<p>Found a security issue in one of my projects? Please report it responsibly. "
-        f'See the <a href="security.html">security policy</a> for the contact address and PGP key.</p></div></section>'
+        'The <a href="security.html">security policy</a> has the contact e-mail address and PGP key.</p></div></section>'
     )
     right = (
-        latest_panel("Latest reported CVEs", data["reported"], "reported", root, ctx)
-        + latest_panel("Latest security advisories", data["advisories"], "advisories", root, ctx)
-        + latest_panel("Latest patches", data["patches"], "patches", root, ctx)
+        latest_box("Latest Reported CVEs", data["reported"], "reported", root, ctx)
+        + latest_box("Latest Security Advisories", data["advisories"], "advisories", root, ctx)
+        + latest_box("Latest Patches", data["patches"], "patches", root, ctx)
     )
     body = (
-        '<div class="wrap layout">'
+        '<div class="cols">'
         + quick_links(root, ctx, "home")
         + f'<main id="content" tabindex="-1">{center}</main>'
-        + f'<aside aria-label="Latest">{right}</aside></div>'
+        + f'<aside aria-label="Latest entries">{right}</aside></div>'
     )
     return wrap_page(
         ctx,
-        title="CVE Research \u2014 Vulnerability disclosures & security advisories",
+        title="CVE Research: vulnerability disclosures and security advisories",
         description="CVE disclosures, security advisories and patches by Stalin S.",
         root=root,
         current="home",
         body=body,
-        ticker=ticker_html(data, ctx),
     )
 
 
@@ -319,99 +322,95 @@ def build_list(ctx: Ctx, data: dict, section: dict) -> str:
         rows = []
         for e in entries:
             slug = quote(ctx.slugs[(key, e["id"])])
-            sc = sev_class(e["severity"])
             date = f'<td>{esc(e["date"])}</td>' if key == "advisories" else ""
             rows.append(
-                f'<tr data-sev="{sc}"><td class="id"><a href="{slug}.html">{esc(e["id"])}</a></td>'
-                f'<td>{inline(e["description"])}</td>{date}'
-                f'<td class="sev"><span class="badge sev-{sc}">{esc(e["severity"])}</span></td></tr>'
+                f'<tr data-sev="{sev_class(e["severity"])}"><td class="id"><a href="{slug}.html">{esc(e["id"])}</a></td>'
+                f'<td>{inline(e["description"])}</td>{date}<td class="sev">{sev_cell(e["severity"])}</td></tr>'
             )
-        head_date = "<th scope=\"col\">Published</th>" if key == "advisories" else ""
+        head_date = '<th scope="col">Published</th>' if key == "advisories" else ""
         table = (
             '<div class="tablewrap"><table class="data"><thead><tr>'
             f'<th scope="col">{esc(section["id_header"])}</th><th scope="col">Description</th>{head_date}'
-            '<th scope="col">Severity</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>"
-            '<div id="filter-empty" class="empty" hidden>No entries match your filter.</div></div>'
+            '<th scope="col">Severity</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table></div>"
+            '<p id="filter-empty" class="empty" hidden>No entries match your search.</p>'
         )
         toolbar = (
-            '<div class="toolbar">'
-            '<input id="filter-q" type="search" aria-label="Filter entries" placeholder="Filter by ID, product or keyword" autocomplete="off">'
-            f'<select id="filter-sev" aria-label="Severity"><option value="">All severities</option>{options}</select>'
+            '<div class="filterbar">'
+            '<label for="filter-q">Search:</label>'
+            '<input id="filter-q" type="search" autocomplete="off">'
+            f'<label for="filter-sev">Severity:</label><select id="filter-sev"><option value="">All</option>{options}</select>'
+            '<button type="button" id="filter-reset">Reset</button>'
             '<span id="filter-count" class="count" aria-live="polite"></span></div>'
         )
     else:
-        table = '<div class="panel"><div class="panel-body empty">No entries yet.</div></div>'
+        table = '<p class="empty">No entries yet.</p>'
         toolbar = ""
     body = (
-        '<div class="wrap layout two">'
+        '<div class="cols two">'
         + quick_links(root, ctx, key)
         + '<main id="content" tabindex="-1">'
-        f'<p class="breadcrumb"><a href="../index.html">Home</a><span aria-hidden="true">/</span>{esc(section["title"])}</p>'
+        f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; {esc(section["title"])}</p>'
         f'<h1 class="page-title">{esc(section["title"])}</h1><p class="page-lead">{esc(section["blurb"])}</p>'
         f"{toolbar}{table}</main></div>"
     )
     return wrap_page(
         ctx,
-        title=f'{section["title"]} \u2014 CVE Research',
+        title=f'{section["title"]}: CVE Research',
         description=section["blurb"],
         root=root,
         current=key,
         body=body,
-        ticker=ticker_html(data, ctx),
     )
 
 
 def build_detail(ctx: Ctx, data: dict, section: dict, entry: dict, source: Path) -> str:
     key = section["key"]
     root = "../"
-    sc = sev_class(entry["severity"])
     text = source.read_text(encoding="utf-8")
     content = render_markdown(text, key, root, ctx)
     src_url = f"{ctx.repo_url}/blob/{ctx.branch}/{key}/{quote(source.name)}"
     meta = [
         (section["id_header"] if key != "advisories" else "Advisory", esc(entry["id"])),
-        ("Severity", f'<span class="badge sev-{sc}">{esc(entry["severity"])}</span>'),
+        ("Severity", sev_cell(entry["severity"])),
     ]
     if entry["date"]:
         meta.append(("Published", esc(entry["date"])))
-    meta.append(("Source", f'<a href="{esc(src_url)}">View on GitHub</a>'))
-    dl = "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in meta)
+    meta.append(("Source file", f'<a href="{esc(src_url)}">View on GitHub</a>'))
+    rows = "".join(f'<tr><th scope="row">{k}</th><td>{v}</td></tr>' for k, v in meta)
     body = (
-        '<div class="wrap layout two">'
+        '<div class="cols two">'
         + quick_links(root, ctx, key)
         + '<main id="content" tabindex="-1">'
-        f'<p class="breadcrumb"><a href="../index.html">Home</a><span aria-hidden="true">/</span>'
-        f'<a href="index.html">{esc(section["title"])}</a><span aria-hidden="true">/</span>{esc(entry["id"])}</p>'
-        f'<dl class="meta">{dl}</dl><article class="prose">{content}</article></main></div>'
+        f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; '
+        f'<a href="index.html">{esc(section["title"])}</a> &gt; {esc(entry["id"])}</p>'
+        f'<table class="meta"><tbody>{rows}</tbody></table><article class="prose">{content}</article></main></div>'
     )
     return wrap_page(
         ctx,
-        title=f'{entry["id"]} \u2014 {entry["description"]}'.replace("`", ""),
+        title=f'{entry["id"]}: {entry["description"]}'.replace("`", ""),
         description=entry["description"],
         root=root,
         current=key,
         body=body,
-        ticker=ticker_html(data, ctx),
     )
 
 
 def build_security(ctx: Ctx, data: dict, text: str) -> str:
     root = ""
     body = (
-        '<div class="wrap layout two">'
+        '<div class="cols two">'
         + quick_links(root, ctx, "security")
         + '<main id="content" tabindex="-1">'
-        '<p class="breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span>Security Policy</p>'
+        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Security Policy</p>'
         f'<article class="prose">{render_markdown(text, "", root, ctx)}</article></main></div>'
     )
     return wrap_page(
         ctx,
-        title="Security Policy \u2014 CVE Research",
+        title="Security Policy: CVE Research",
         description="How to report a vulnerability responsibly.",
         root=root,
         current="security",
         body=body,
-        ticker=ticker_html(data, ctx),
     )
 
 
@@ -421,32 +420,32 @@ def build_sitemap_page(ctx: Ctx, data: dict) -> str:
     for s in SECTIONS:
         links = "".join(
             f'<li><a href="{s["key"]}/{quote(ctx.slugs[(s["key"], e["id"])])}.html">{esc(e["id"])}</a> '
-            f'&mdash; {inline(short(e["description"], 100))}</li>'
+            f'- {inline(short(e["description"], 100))}</li>'
             for e in data[s["key"]]
         )
         groups.append(f'<h2><a href="{s["key"]}/index.html">{esc(s["title"])}</a></h2><ul>{links}</ul>')
     body = (
-        '<div class="wrap layout two">'
+        '<div class="cols two">'
         + quick_links(root, ctx, "sitemap")
         + '<main id="content" tabindex="-1"><h1 class="page-title">Sitemap</h1>'
         f'<article class="prose">{"".join(groups)}</article></main></div>'
     )
     return wrap_page(
-        ctx, title="Sitemap \u2014 CVE Research", description="All pages on this site.",
-        root=root, current="sitemap", body=body, ticker=ticker_html(data, ctx),
+        ctx, title="Sitemap: CVE Research", description="All pages on this site.",
+        root=root, current="sitemap", body=body,
     )
 
 
 def build_404(ctx: Ctx, data: dict) -> str:
     root = ctx.base  # 404 is served from any path, so use absolute links
     body = (
-        '<div class="wrap layout one"><main id="content" tabindex="-1"><div class="panel">'
-        '<h2>Page not found</h2><div class="panel-body"><p>The page you requested does not exist or has moved.</p>'
-        f'<p><a class="btn" href="{root}index.html">Go to the home page</a></p></div></div></main></div>'
+        '<div class="cols one"><main id="content" tabindex="-1"><div class="box">'
+        '<h2>Page not found</h2><div class="box-body"><p>The page you requested does not exist or has moved.</p>'
+        f'<p><a href="{root}index.html">Go to the home page</a></p></div></div></main></div>'
     )
     return wrap_page(
-        ctx, title="Page not found \u2014 CVE Research", description="Page not found.",
-        root=root, current="", body=body, ticker=ticker_html(data, ctx),
+        ctx, title="Page not found: CVE Research", description="Page not found.",
+        root=root, current="", body=body,
     )
 
 
@@ -493,7 +492,11 @@ def build(root_dir: Path, out: Path, ctx: Ctx) -> dict:
     shutil.copytree(SITE_SRC / "static", out / "static")
 
     readme = (root_dir / "README.md").read_text(encoding="utf-8") if (root_dir / "README.md").exists() else ""
-    security = (root_dir / "SECURITY.md").read_text(encoding="utf-8") if (root_dir / "SECURITY.md").exists() else "# Security Policy\n"
+    security = (
+        (root_dir / "SECURITY.md").read_text(encoding="utf-8")
+        if (root_dir / "SECURITY.md").exists()
+        else "# Security Policy\n"
+    )
 
     write(out, "index.html", build_home(ctx, data, readme))
     write(out, "security.html", build_security(ctx, data, security))

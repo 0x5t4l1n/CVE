@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,87 +11,51 @@
 <script src="{{root}}static/app.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to main content</a>
+<div class="page">
 
-<div class="utility" role="navigation" aria-label="Utility">
-  <div class="wrap utility-inner">
-    <span class="utility-left">Independent vulnerability research &amp; disclosure archive</span>
-    <ul class="utility-right">
-      <li class="fontctl" aria-label="Text size">
-        <button type="button" data-font="-1" aria-label="Decrease text size">A&minus;</button>
-        <button type="button" data-font="0" aria-label="Default text size">A</button>
-        <button type="button" data-font="1" aria-label="Increase text size">A+</button>
-      </li>
-      <li><button type="button" id="theme-toggle" aria-label="Toggle dark mode">Dark mode</button></li>
-      <li><a href="{{root}}sitemap.html">Sitemap</a></li>
-      <li><a href="{{root}}security.html">Contact</a></li>
-    </ul>
-  </div>
+<p class="skip"><a href="#content">Skip to main content</a></p>
+
+<div class="topbar">
+  <span class="topbar-left">Last updated: {{built}}</span>
+  <span class="topbar-right">
+    <span class="fontctl" role="group" aria-label="Text size">
+      Text size:
+      <button type="button" data-font="-1" aria-pressed="false" aria-label="Smaller text" title="Smaller text">A-</button>
+      <button type="button" data-font="0" aria-pressed="true" aria-label="Normal text size" title="Normal text size">A</button>
+      <button type="button" data-font="1" aria-pressed="false" aria-label="Larger text" title="Larger text">A+</button>
+    </span>
+    <a href="{{root}}sitemap.html">Sitemap</a>
+    <a href="{{root}}security.html">Contact</a>
+  </span>
 </div>
 
-<header class="masthead">
-  <div class="wrap masthead-inner">
-    <a class="brand" href="{{root}}index.html">
-      <img src="{{root}}static/logo.svg" width="64" height="64" alt="">
-      <span class="brand-text">
-        <span class="brand-title">CVE Research</span>
-        <span class="brand-sub">Vulnerability Disclosures &amp; Security Advisories</span>
-        <span class="brand-by">by Stalin S &middot; @0x5t4l1n</span>
-      </span>
-    </a>
-    <div class="masthead-links">
-      <a class="btn" href="{{repo_url}}">View on GitHub</a>
-      <a class="btn btn-outline" href="{{root}}security.html">Report a vulnerability</a>
-    </div>
-  </div>
-</header>
+<div class="banner">
+  <h1 class="banner-title"><a href="{{root}}index.html">CVE Research</a></h1>
+  <p class="banner-sub">Vulnerability Disclosures and Security Advisories</p>
+  <p class="banner-by">Maintained by Stalin S (0x5t4l1n)</p>
+</div>
 
 <nav class="mainnav" aria-label="Main">
-  <div class="wrap">
-    <ul>{{nav}}</ul>
-  </div>
+  <ul>{{nav}}</ul>
 </nav>
-
-<div class="ticker" role="status">
-  <div class="wrap ticker-inner">
-    <span class="ticker-label">Latest</span>
-    <span class="ticker-text">{{ticker}}</span>
-  </div>
-</div>
 
 {{body}}
 
-<footer class="footer">
-  <div class="wrap footer-grid">
-    <div>
-      <h2>CVE Research</h2>
-      <p>A public archive of CVE disclosures, security advisories and patches by Stalin S. Content is generated from the
-      <a href="{{repo_url}}">source repository</a> and refreshed automatically on every update.</p>
-    </div>
-    <div>
-      <h2>Browse</h2>
-      <ul>
-        <li><a href="{{root}}reported/index.html">Reported CVEs</a></li>
-        <li><a href="{{root}}advisories/index.html">Security Advisories</a></li>
-        <li><a href="{{root}}patches/index.html">Patched</a></li>
-        <li><a href="{{root}}sitemap.html">Sitemap</a></li>
-      </ul>
-    </div>
-    <div>
-      <h2>Contact</h2>
-      <ul>
-        <li><a href="{{root}}security.html">Security policy &amp; PGP key</a></li>
-        <li><a href="https://github.com/0x5t4l1n">GitHub profile</a></li>
-        <li><a href="{{repo_url}}">Source repository</a></li>
-      </ul>
-    </div>
-  </div>
-  <div class="footer-bottom">
-    <div class="wrap">
-      <p>This is a personal research site. It is not affiliated with, endorsed by, or operated by any government agency, CNA, or vendor.
-      Content is provided for information and defensive purposes. Last built {{built}}.</p>
-    </div>
-  </div>
-</footer>
+<div class="footer">
+  <p class="footer-links">
+    <a href="{{root}}index.html">Home</a> |
+    <a href="{{root}}reported/index.html">Reported CVEs</a> |
+    <a href="{{root}}advisories/index.html">Security Advisories</a> |
+    <a href="{{root}}patches/index.html">Patched</a> |
+    <a href="{{root}}security.html">Security Policy</a> |
+    <a href="{{root}}sitemap.html">Sitemap</a> |
+    <a href="{{repo_url}}">Source on GitHub</a>
+  </p>
+  <p>Contents are published and maintained by Stalin S. This is a personal research site and is not affiliated with
+  any government agency, CNA or vendor. Provided for information and defensive purposes.</p>
+  <p>Page generated {{built}} from the repository files.</p>
+</div>
+
+</div>
 </body>
 </html>
