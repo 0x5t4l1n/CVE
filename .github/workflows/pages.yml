@@ -38,6 +38,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history: page dates come from git
 
       - name: Install dependencies
         run: python3 -m pip install --disable-pip-version-check -r site/requirements.txt

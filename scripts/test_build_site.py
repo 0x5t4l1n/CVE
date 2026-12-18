@@ -3,8 +3,15 @@
     python -m unittest discover -s scripts -p "test_build_site.py" -v
 """
 
+import json
+import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from pathlib import Path
 
 import build_site as bs
@@ -29,7 +36,7 @@ def report(ident, desc, severity="High", extra=""):
     return f"# {ident} — {desc}\n\n**Severity:** {severity}\n{extra}\n"
 
 
-class SiteTests(unittest.TestCase):
+class SiteBase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "repo"
@@ -53,6 +60,8 @@ class SiteTests(unittest.TestCase):
     def read(self, rel):
         return (self.out / rel).read_text(encoding="utf-8")
 
+
+class SiteTests(SiteBase):
     def test_cve_and_ghsa_pages(self):
         self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "Bug A", "High (7.5)"))
         self.add("advisories", "GHSA-aaaa-bbbb-cccc.md", report("GHSA-aaaa-bbbb-cccc", "Advisory B", "Low"))
@@ -123,13 +132,6 @@ class SiteTests(unittest.TestCase):
             self.build()
         self.assertTrue((self.out / "important.txt").exists())
 
-    def test_sitemap_xml_only_with_site_url(self):
-        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "A"))
-        self.build()
-        self.assertFalse((self.out / "sitemap.xml").exists())
-        self.build(site_url="https://owner.github.io/repo")
-        self.assertIn("https://owner.github.io/repo/reported/CVE-2026-1.html", self.read("sitemap.xml"))
-
     def test_404_uses_base_path(self):
         self.build(base="/CVE")
         self.assertIn('href="/CVE/index.html"', self.read("404.html"))
@@ -189,6 +191,230 @@ class SiteTests(unittest.TestCase):
     def test_security_page_rendered(self):
         self.build()
         self.assertIn("Mail me.", self.read("security.html"))
+
+
+
+class Page(HTMLParser):
+    """Collects the head tags and images we care about from one HTML page."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.h1 = 0
+        self.imgs = []  # (attrs, inside_link)
+        self.meta = {}
+        self.links = {}
+        self.ld = []
+        self._link_depth = 0
+        self._in_ld = False
+        self.title = ""
+        self._in_title = False
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "h1":
+            self.h1 += 1
+        elif tag == "a":
+            self._link_depth += 1
+        elif tag == "img":
+            self.imgs.append((a, self._link_depth > 0))
+        elif tag == "meta":
+            key = a.get("name") or a.get("property")
+            if key:
+                self.meta[key] = a.get("content", "")
+        elif tag == "link":
+            self.links.setdefault(a.get("rel"), []).append(a)
+        elif tag == "script" and a.get("type") == "application/ld+json":
+            self._in_ld = True
+        elif tag == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._link_depth -= 1
+        elif tag == "script":
+            self._in_ld = False
+        elif tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_ld:
+            self.ld.append(data)
+        elif self._in_title:
+            self.title += data
+
+
+class SeoFeedImageTests(SiteBase):
+    SITE = "https://owner.github.io/repo"
+
+    def make_content(self):
+        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "Old bug", "High", "**Published:** 2025-12-01\n"))
+        self.add("reported", "CVE-2026-2.md", report("CVE-2026-2", "Recent `code` bug", "Medium", "**Published:** 2026-01-08\n"))
+        self.add("advisories", "GHSA-aaaa-bbbb-cccc.md", report("GHSA-aaaa-bbbb-cccc", "Advisory", "Low", "**Published:** 2026-01-09\n"))
+        self.add("patches", "CVE-2026-3.md", "# CVE-2026-3 — Patch\n\n**Severity:** High\n")
+        (self.root / "SECURITY.md").write_text("## Security Policy\n\nEmail: a@b.com\n", encoding="utf-8")
+
+    def build_site(self):
+        self.make_content()
+        ctx = bs.Ctx("owner/repo", "main", "/repo/", self.SITE, "2026-01-10")
+        return bs.build(self.root, self.out, ctx)
+
+    def pages(self):
+        return [p for p in self.out.rglob("*.html") if p.name != "404.html"]
+
+    def test_every_page_has_complete_seo_head(self):
+        self.build_site()
+        titles, descs = set(), set()
+        for path in self.pages():
+            rel = path.relative_to(self.out).as_posix()
+            pg = Page(path.read_text(encoding="utf-8"))
+            url = self.SITE + "/" + ("" if rel == "index.html" else rel)
+            self.assertEqual(pg.links["canonical"][0]["href"], url, rel)
+            for key in ("description", "og:title", "og:description", "og:url", "og:image", "og:type", "twitter:card", "robots", "author"):
+                self.assertTrue(pg.meta.get(key), f"{rel} missing {key}")
+            self.assertEqual(pg.meta["og:url"], url)
+            self.assertTrue(pg.meta["og:image"].startswith(self.SITE + "/static/img/og-image.png"))
+            self.assertEqual(pg.h1, 1, f"{rel} should have exactly one h1")
+            self.assertNotIn(pg.title, titles, f"duplicate title {rel}")
+            self.assertNotIn(pg.meta["description"], descs, f"duplicate description {rel}") if rel != "sitemap.html" else None
+            titles.add(pg.title)
+            descs.add(pg.meta["description"])
+            self.assertLessEqual(len(pg.meta["description"]), 160)
+            self.assertIn("alternate", pg.links)
+            self.assertTrue(pg.ld or rel == "sitemap.html", rel)
+            for block in pg.ld:
+                obj = json.loads(block)
+                self.assertEqual(obj["@context"], "https://schema.org")
+
+    def test_404_is_noindex_without_canonical(self):
+        self.build_site()
+        pg = Page(self.read("404.html"))
+        self.assertIn("noindex", pg.meta["robots"])
+        self.assertNotIn("canonical", pg.links)
+
+    def test_detail_jsonld_uses_only_real_dates(self):
+        self.build_site()
+        art = [json.loads(b) for b in Page(self.read("reported/CVE-2026-1.html")).ld][0]
+        self.assertEqual(art["@type"], "TechArticle")
+        self.assertEqual(art["datePublished"], "2025-12-01")
+        patch = [json.loads(b) for b in Page(self.read("patches/CVE-2026-3.html")).ld][0]
+        self.assertNotIn("datePublished", patch)  # no date known, so none claimed
+
+    def test_sitemap_and_robots(self):
+        self.build_site()
+        ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        locs = {e.text for e in ET.fromstring(self.read("sitemap.xml")).findall("s:url/s:loc", ns)}
+        expected = set()
+        for p in self.pages():
+            rel = p.relative_to(self.out).as_posix()
+            expected.add(self.SITE + "/" + ("" if rel == "index.html" else rel))
+        self.assertEqual(locs, expected)
+        self.assertNotIn(self.SITE + "/404.html", locs)
+        self.assertIn(f"Sitemap: {self.SITE}/sitemap.xml", self.read("robots.txt"))
+
+    def test_rss_feed_is_valid_and_newest_first(self):
+        self.build_site()
+        root = ET.fromstring(self.read("feed.xml"))
+        self.assertEqual(root.tag, "rss")
+        self.assertEqual(root.get("version"), "2.0")
+        ch = root.find("channel")
+        for tag in ("title", "link", "description", "language", "lastBuildDate"):
+            self.assertIsNotNone(ch.find(tag), tag)
+        items = ch.findall("item")
+        self.assertEqual(len(items), 4)
+        for it in items:
+            self.assertTrue(it.find("link").text.startswith(self.SITE + "/"))
+            self.assertEqual(it.find("guid").text, it.find("link").text)
+            self.assertIsNotNone(it.find("title"))
+        titles = [it.find("title").text for it in items]
+        self.assertTrue(titles[0].startswith("GHSA-aaaa-bbbb-cccc"))  # 2026-01-09 is newest
+        self.assertEqual(items[0].find("pubDate").text, "Fri, 09 Jan 2026 00:00:00 GMT")
+        self.assertNotIn("`", self.read("feed.xml"))
+        self.assertIsNone(items[-1].find("pubDate"))  # undated entry: no invented date
+
+    def test_json_feed_is_valid(self):
+        self.build_site()
+        feed = json.loads(self.read("feed.json"))
+        self.assertEqual(feed["version"], "https://jsonfeed.org/version/1.1")
+        self.assertEqual(feed["feed_url"], self.SITE + "/feed.json")
+        self.assertEqual(len(feed["items"]), 4)
+        first = feed["items"][0]
+        self.assertEqual(first["date_published"], "2026-01-09T00:00:00Z")
+        for it in feed["items"]:
+            self.assertTrue(it["id"].startswith(self.SITE))
+            self.assertIn("title", it)
+        self.assertNotIn("date_published", feed["items"][-1])
+
+    def test_all_images_have_alt_size_and_exist(self):
+        self.build_site()
+        count = 0
+        for path in self.pages():
+            pg = Page(path.read_text(encoding="utf-8"))
+            for attrs, _ in pg.imgs:
+                count += 1
+                self.assertIn("alt", attrs, f"{path.name}: img without alt {attrs}")
+                self.assertTrue(attrs.get("width") and attrs.get("height"), f"{path.name}: img without size {attrs}")
+                src = attrs["src"]
+                target = (path.parent / src).resolve()
+                self.assertTrue(target.exists(), f"{path.name}: missing {src}")
+        self.assertGreater(count, 20)
+        self.assertTrue((self.out / "static/img/og-image.png").exists())
+
+    def test_meaningful_images_are_clickable_with_alt_text(self):
+        self.build_site()
+        pg = Page(self.read("index.html"))
+        clickable = [a for a, linked in pg.imgs if linked and a.get("alt")]
+        alts = {a["alt"] for a in clickable}
+        for expected in ("Report a vulnerability", "RSS feed", "JSON feed"):
+            self.assertIn(expected, alts)
+        self.assertTrue(any(a["alt"].startswith("More ") for a in clickable))
+        banner = [a for a, linked in pg.imgs if "banner-art" in a["src"]][0]
+        self.assertTrue(any(l for a, l in pg.imgs if a is banner))
+        self.assertEqual(banner.get("fetchpriority"), "high")
+        self.assertNotIn("loading", banner)
+
+    def test_new_tag_only_within_window(self):
+        self.build_site()
+        home = self.read("index.html")
+        self.assertEqual(home.count('alt="New"'), 2)  # 2026-01-08 and 2026-01-09 vs built 2026-01-10
+        listing = self.read("reported/index.html")
+        self.assertEqual(listing.count('alt="New"'), 1)
+
+    def test_dates_are_formatted_and_labelled(self):
+        self.build_site()
+        self.assertIn("January 9, 2026", self.read("advisories/index.html"))
+        self.assertIn("<th scope=\"row\">Published</th>", self.read("reported/CVE-2026-1.html"))
+        self.assertNotIn("Added to archive", self.read("reported/CVE-2026-1.html"))
+
+    def test_security_page_has_single_h1_from_file_heading(self):
+        self.build_site()
+        pg = Page(self.read("security.html"))
+        self.assertEqual(pg.h1, 1)
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_dates_from_git_history(self):
+        self.add("reported", "CVE-2026-9.md", report("CVE-2026-9", "From git"))
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_AUTHOR_DATE": "2026-05-04T12:00:00", "GIT_COMMITTER_DATE": "2026-05-04T12:00:00"}
+        run = lambda *a: subprocess.run(["git", "-C", str(self.root), "-c", "commit.gpgsign=false", *a], check=True, capture_output=True, env=env)
+        run("init", "-q")
+        run("add", "-A")
+        run("commit", "-q", "-m", "add")
+        ctx = bs.Ctx("owner/repo", "main", "/", self.SITE, "2026-05-06")
+        bs.build(self.root, self.out, ctx)
+        self.assertIn("May 4, 2026", self.read("reported/index.html"))
+        self.assertIn("Added to archive", self.read("reported/CVE-2026-9.html"))
+        self.assertIn('alt="New"', self.read("index.html"))  # 2 days old
+        feed = json.loads(self.read("feed.json"))
+        self.assertEqual(feed["items"][0]["date_published"], "2026-05-04T00:00:00Z")
+
+    def test_default_site_url_and_helpers(self):
+        self.assertEqual(bs.default_site_url("0x5t4l1n/CVE"), "https://0x5t4l1n.github.io/CVE")
+        self.assertEqual(bs.default_site_url("me/me.github.io"), "https://me.github.io")
+        self.assertEqual(bs.pretty_date("2026-12-05"), "December 5, 2026")
+        self.assertEqual(bs.pretty_date("nope"), "")
+        self.assertEqual(bs.plain("a `b`  c"), "a b c")
+
 
 
 if __name__ == "__main__":

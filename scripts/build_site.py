@@ -7,10 +7,18 @@ Sources (nothing is hardcoded; files are discovered dynamically):
     patches/*.md      -> Patched
     README.md         -> intro text on the home page
     SECURITY.md       -> security policy / contact page
-    site/             -> templates and static assets
+    site/             -> templates and static assets (CSS, JS, SVG images)
 
 Output goes to _site/ (git-ignored) and is deployed by
-.github/workflows/pages.yml.
+.github/workflows/pages.yml. Besides the HTML pages it writes:
+    feed.xml          RSS 2.0 feed
+    feed.json         JSON Feed 1.1
+    sitemap.xml       with <lastmod> taken from git history
+    robots.txt
+
+Dates come from the report itself (a "**Published:** YYYY-MM-DD" line) or, when
+absent, from git history (the day the file was added). Nothing is invented: when
+no date is known, none is shown.
 
 Usage:
     python scripts/build_site.py
@@ -21,14 +29,18 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import posixpath
 import re
 import shutil
+import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from email.utils import format_datetime
 from pathlib import Path
 from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
 
 import markdown
 
@@ -39,24 +51,34 @@ REPO_ROOT = ur.REPO_ROOT
 SITE_SRC = REPO_ROOT / "site"
 DEFAULT_REPO = "0x5t4l1n/CVE"
 MARKER = ".cve-site-build"
+SITE_NAME = "CVE Research"
+AUTHOR_NAME = "Stalin S"
+TAGLINE = "Vulnerability Disclosures and Security Advisories"
+SITE_DESCRIPTION = "CVE disclosures, security advisories and patches by Stalin S (0x5t4l1n)."
+OG_IMAGE = "static/img/og-image.png"
+NEW_DAYS = 7  # an entry is marked NEW for this many days after its date
+FEED_LIMIT = 50
 
 SECTIONS = (
     {
         "key": "reported",
         "title": "Reported CVEs",
         "id_header": "CVE",
+        "icon": "icon-bug.svg",
         "blurb": "Vulnerabilities discovered and reported by Stalin S. that have an assigned CVE ID.",
     },
     {
         "key": "advisories",
         "title": "Security Advisories",
         "id_header": "Advisory",
+        "icon": "icon-doc.svg",
         "blurb": "Public advisories (GHSA, vendor advisories and similar) that do not have a CVE ID.",
     },
     {
         "key": "patches",
         "title": "Patched",
         "id_header": "CVE",
+        "icon": "icon-patch.svg",
         "blurb": "Vulnerabilities where Stalin S. coordinated and applied the fix.",
     },
 )
@@ -89,6 +111,11 @@ def inline(text: str) -> str:
     return "".join(out)
 
 
+def plain(text: str) -> str:
+    """Text without Markdown code ticks (for titles, feeds and meta tags)."""
+    return " ".join(text.replace("`", "").split())
+
+
 def slugify(ident: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", ident).strip("-") or "entry"
 
@@ -111,6 +138,30 @@ def short(text: str, n: int = 160) -> str:
         if text.count("`") % 2:
             text += "`"
     return text
+
+
+def pretty_date(iso: str) -> str:
+    """2026-12-18 -> December 18, 2026 (empty string if not a date)."""
+    try:
+        d = date.fromisoformat(iso)
+    except ValueError:
+        return ""
+    return f"{d:%B} {d.day}, {d.year}"
+
+
+def git_dates(root: Path, rel: str) -> tuple[str, str]:
+    """(added, modified) as YYYY-MM-DD from git history, or ("", "") if unavailable."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "log", "--follow", "--format=%cs", "--", rel],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "", ""
+    if res.returncode != 0:
+        return "", ""
+    days = res.stdout.split()
+    return (days[-1], days[0]) if days else ("", "")
 
 
 def linkify(rendered: str) -> str:
@@ -142,7 +193,15 @@ def linkify(rendered: str) -> str:
     return "".join(out)
 
 
-# --------------------------------------------------------------------------- markdown
+def default_site_url(repo: str) -> str:
+    """The standard GitHub Pages address for a repository."""
+    owner, _, name = repo.partition("/")
+    if name.lower() == f"{owner.lower()}.github.io":
+        return f"https://{owner}.github.io"
+    return f"https://{owner}.github.io/{name}"
+
+
+# --------------------------------------------------------------------------- context
 
 
 class Ctx:
@@ -150,13 +209,31 @@ class Ctx:
 
     def __init__(self, repo: str, branch: str, base: str, site_url: str, built: str):
         self.repo = repo
+        self.owner = repo.partition("/")[0]
         self.branch = branch
         self.repo_url = f"https://github.com/{repo}"
+        self.author_url = f"https://github.com/{self.owner}"
         self.base = base if base.endswith("/") else base + "/"
-        self.site_url = site_url.rstrip("/")
+        self.site_url = (site_url or default_site_url(repo)).rstrip("/")
         self.built = built
         self.pages: dict[str, str] = {}  # "reported/CVE-1.md" -> "reported/CVE-1.html"
         self.slugs: dict[tuple, str] = {}  # (section, id) -> file slug
+
+    def abs(self, path: str) -> str:
+        """Absolute URL of a site path. 'index.html' is the site root."""
+        if path in ("", "index.html"):
+            return self.site_url + "/"
+        return f"{self.site_url}/{quote(path)}"
+
+    def is_new(self, when: str) -> bool:
+        try:
+            age = date.fromisoformat(self.built) - date.fromisoformat(when)
+        except ValueError:
+            return False
+        return 0 <= age.days <= NEW_DAYS
+
+
+# --------------------------------------------------------------------------- markdown
 
 
 def render_markdown(text: str, src_dir: str, root: str, ctx: Ctx) -> str:
@@ -201,7 +278,79 @@ def readme_intro(readme: str) -> str:
     return "\n".join(out).strip()
 
 
-# --------------------------------------------------------------------------- pages
+# --------------------------------------------------------------------------- head / SEO
+
+
+def ld_script(obj: dict) -> str:
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return f'<script type="application/ld+json">{data}</script>'
+
+
+def person_ld(ctx: Ctx) -> dict:
+    return {"@type": "Person", "name": AUTHOR_NAME, "alternateName": ctx.owner, "url": ctx.author_url, "sameAs": [ctx.author_url]}
+
+
+def website_ld(ctx: Ctx) -> dict:
+    return {
+        "@type": "WebSite",
+        "@id": ctx.abs("") + "#website",
+        "name": SITE_NAME,
+        "url": ctx.abs(""),
+        "description": SITE_DESCRIPTION,
+        "inLanguage": "en",
+        "publisher": person_ld(ctx),
+    }
+
+
+def breadcrumb_ld(ctx: Ctx, crumbs: list[tuple[str, str]]) -> dict:
+    return {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": i, "name": name, "item": ctx.abs(path)}
+            for i, (name, path) in enumerate(crumbs, 1)
+        ],
+    }
+
+
+def head_extra(ctx: Ctx, *, path: str, title: str, description: str, og_type: str, ld: list[dict], robots: str) -> str:
+    url = ctx.abs(path)
+    image = ctx.abs(OG_IMAGE)
+    alt = f"{SITE_NAME}: {TAGLINE}"
+    parts = []
+    if robots.startswith("index"):
+        parts.append(f'<link rel="canonical" href="{esc(url)}">')
+    parts += [
+        f'<meta name="robots" content="{robots}">',
+        f'<meta name="author" content="{esc(AUTHOR_NAME)}">',
+        '<meta name="theme-color" content="#4d4d4d">',
+        f'<meta property="og:site_name" content="{esc(SITE_NAME)}">',
+        '<meta property="og:locale" content="en_US">',
+        f'<meta property="og:type" content="{og_type}">',
+        f'<meta property="og:title" content="{esc(title)}">',
+        f'<meta property="og:description" content="{esc(description)}">',
+        f'<meta property="og:url" content="{esc(url)}">',
+        f'<meta property="og:image" content="{esc(image)}">',
+        '<meta property="og:image:width" content="1200">',
+        '<meta property="og:image:height" content="630">',
+        f'<meta property="og:image:alt" content="{esc(alt)}">',
+        '<meta name="twitter:card" content="summary_large_image">',
+        f'<meta name="twitter:title" content="{esc(title)}">',
+        f'<meta name="twitter:description" content="{esc(description)}">',
+        f'<meta name="twitter:image" content="{esc(image)}">',
+        f'<link rel="alternate" type="application/rss+xml" title="{esc(SITE_NAME)} (RSS)" href="{esc(ctx.abs("feed.xml"))}">',
+        f'<link rel="alternate" type="application/feed+json" title="{esc(SITE_NAME)} (JSON Feed)" href="{esc(ctx.abs("feed.json"))}">',
+    ]
+    for obj in ld:
+        parts.append(ld_script({"@context": "https://schema.org", **obj}))
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------- page pieces
+
+
+def img(root: str, name: str, w: int, h: int, alt: str = "", cls: str = "", extra: str = "") -> str:
+    c = f' class="{cls}"' if cls else ""
+    return f'<img{c} src="{root}static/img/{name}" width="{w}" height="{h}" alt="{esc(alt)}"{extra}>'
 
 
 def nav_html(root: str, current: str) -> str:
@@ -219,54 +368,53 @@ def nav_html(root: str, current: str) -> str:
     return "".join(out)
 
 
-def quick_links(root: str, ctx: Ctx, current: str) -> str:
-    def li(href: str, label: str, key: str = "") -> str:
-        cur = ' aria-current="page"' if key and key == current else ""
-        return f'<li><a href="{href}"{cur}>{esc(label)}</a></li>'
-
-    items = [li(f"{root}index.html", "Home", "home")]
-    items += [li(f"{root}{s['key']}/index.html", s["title"], s["key"]) for s in SECTIONS]
-    items += [
-        li(f"{root}security.html", "Security policy", "security"),
-        li(f"{root}sitemap.html", "Sitemap", "sitemap"),
-        li(ctx.repo_url, "Source on GitHub"),
-    ]
+def side_menu(root: str, ctx: Ctx, current: str) -> str:
+    rows = []
+    for s in SECTIONS:
+        cur = ' aria-current="page"' if s["key"] == current else ""
+        rows.append(
+            f'<li><a href="{root}{s["key"]}/index.html"{cur}><span class="pm-label">{esc(s["title"])}</span>'
+            f'{img(root, s["icon"], 32, 32)}</a></li>'
+        )
+    cur = ' aria-current="page"' if current == "security" else ""
+    rows.append(
+        f'<li><a href="{root}security.html"{cur}><span class="pm-label">Security Policy</span>'
+        f'{img(root, "icon-lock.svg", 32, 32)}</a></li>'
+    )
+    text = (
+        f'<li><a href="{root}sitemap.html">Sitemap</a></li>'
+        f'<li><a href="{esc(ctx.repo_url)}">Source on GitHub</a></li>'
+        f'<li><a href="{root}feed.xml">RSS feed</a></li>'
+        f'<li><a href="{root}feed.json">JSON feed</a></li>'
+    )
     return (
-        '<aside aria-label="Quick links"><div class="box"><h2>Quick Links</h2>'
-        f'<ul class="menu">{"".join(items)}</ul></div></aside>'
+        '<aside class="side" aria-label="Site menu"><ul class="picmenu">'
+        + "".join(rows)
+        + f'</ul><ul class="textmenu">{text}</ul></aside>'
     )
 
 
-def latest_box(title: str, entries: list, section: str, root: str, ctx: Ctx, limit: int = 5) -> str:
-    if not entries:
-        return f'<div class="box"><h2>{esc(title)}</h2><div class="box-body">No entries yet.</div></div>'
+def when_label(e: dict) -> str:
+    return pretty_date(e["when"])
+
+
+def alerts_list(entries: list, section: str, root: str, ctx: Ctx, limit: int = 5) -> str:
     items = []
     for e in entries[:limit]:
         href = f"{root}{section}/{quote(ctx.slugs[(section, e['id'])])}.html"
-        date = f" ({esc(e['date'])})" if e["date"] else ""
+        new = img(root, "new.svg", 30, 12, "New", "newtag") if ctx.is_new(e["when"]) else ""
+        dt = f' <span class="adate">({esc(when_label(e))})</span>' if e["when"] else ""
         items.append(
-            f'<li><a href="{href}">{esc(e["id"])}</a>{date}'
-            f'<span class="desc">{inline(short(e["description"], 110))}</span></li>'
+            f'<li><a class="aid" href="{href}">{esc(e["id"])}</a> {new}{dt}'
+            f'<span class="adesc">{inline(short(e["description"], 120))}</span></li>'
         )
+    return f'<ul class="alerts">{"".join(items)}</ul>'
+
+
+def more_link(section: dict, root: str) -> str:
     return (
-        f'<div class="box"><h2>{esc(title)}</h2><ul class="newlist">{"".join(items)}</ul>'
-        f'<div class="more"><a href="{root}{section}/index.html">More...</a></div></div>'
-    )
-
-
-def wrap_page(ctx: Ctx, *, title: str, description: str, root: str, current: str, body: str) -> str:
-    base = (SITE_SRC / "templates" / "base.html").read_text(encoding="utf-8")
-    return fill(
-        base,
-        {
-            "title": esc(title),
-            "description": esc(short(description.replace("`", ""))),
-            "root": root,
-            "repo_url": ctx.repo_url,
-            "nav": nav_html(root, current),
-            "body": body,
-            "built": ctx.built,
-        },
+        f'<p class="more"><a href="{root}{section["key"]}/index.html">'
+        f'{img(root, "more.svg", 44, 16, "More " + section["title"].lower())}</a></p>'
     )
 
 
@@ -274,41 +422,64 @@ def sev_cell(severity: str) -> str:
     return f'<span class="sev-{sev_class(severity)}">{esc(severity)}</span>'
 
 
+def wrap_page(
+    ctx: Ctx, *, title: str, description: str, root: str, current: str, body: str,
+    path: str, og_type: str = "website", ld: list[dict] | None = None, robots: str = "index,follow,max-image-preview:large",
+) -> str:
+    base = (SITE_SRC / "templates" / "base.html").read_text(encoding="utf-8")
+    description = short(plain(description))
+    return fill(
+        base,
+        {
+            "title": esc(title),
+            "description": esc(description),
+            "head_extra": head_extra(
+                ctx, path=path, title=title, description=description, og_type=og_type, ld=ld or [], robots=robots
+            ),
+            "root": root,
+            "repo_url": esc(ctx.repo_url),
+            "nav": nav_html(root, current),
+            "body": body,
+            "built": ctx.built,
+        },
+    )
+
+
+# --------------------------------------------------------------------------- pages
+
+
 def build_home(ctx: Ctx, data: dict, readme: str) -> str:
     root = ""
     intro = render_markdown(readme_intro(readme), "", root, ctx)
-    glance = "".join(
-        f'<tr><td><a href="{s["key"]}/index.html">{esc(s["title"])}</a></td><td>{len(data[s["key"]])}</td></tr>'
-        for s in SECTIONS
+    by = {s["key"]: s for s in SECTIONS}
+
+    def block(key: str, heading: str, limit: int = 5) -> str:
+        s = by[key]
+        body = alerts_list(data[key], key, root, ctx, limit) if data[key] else '<p class="empty">No entries yet.</p>'
+        return (
+            f'<section><h2 class="sect">{img(root, s["icon"], 32, 32)}<span>{esc(heading)}</span></h2>'
+            f"{body}{more_link(s, root)}</section>"
+        )
+
+    main = (
+        f'<h1 class="welcome">{img(root, "icon-shield.svg", 32, 32)}<span>Welcome to {SITE_NAME}</span></h1>'
+        f'<div class="intro">{intro}</div>'
+        f'<div class="twocol"><div>{block("reported", "Latest Reported CVEs")}</div>'
+        f'<div>{block("advisories", "Latest Security Advisories")}{block("patches", "Latest Patches", 3)}</div></div>'
+        '<div class="twocol actions">'
+        '<section><h2 class="sect">' + img(root, "icon-lock.svg", 32, 32) + "<span>Report a vulnerability</span></h2>"
+        "<p>Found a security issue in one of my projects? The security policy has the contact e-mail address and PGP key.</p>"
+        f'<p><a href="{root}security.html">{img(root, "button-report.svg", 196, 38, "Report a vulnerability")}</a></p></section>'
+        '<section><h2 class="sect">' + img(root, "icon-doc.svg", 32, 32) + "<span>Subscribe</span></h2>"
+        "<p>New entries are published as a feed. Add one of these to your feed reader.</p>"
+        f'<p class="feedbtns"><a href="{root}feed.xml">{img(root, "feed-rss.svg", 62, 20, "RSS feed")}</a> '
+        f'<a href="{root}feed.json">{img(root, "feed-json.svg", 62, 20, "JSON feed")}</a></p></section></div>'
     )
-    center = (
-        '<section class="box" aria-labelledby="about"><h2 id="about">About this site</h2>'
-        f'<div class="box-body prose-inline">{intro}</div></section>'
-        '<section class="box" aria-labelledby="glance"><h2 id="glance">Contents at a glance</h2>'
-        '<div class="box-body"><table class="data"><thead><tr><th scope="col">Section</th>'
-        f'<th scope="col">Entries</th></tr></thead><tbody>{glance}</tbody></table></div></section>'
-        '<section class="box" aria-labelledby="report"><h2 id="report">Report a vulnerability</h2><div class="box-body">'
-        "<p>Found a security issue in one of my projects? Please report it responsibly. "
-        'The <a href="security.html">security policy</a> has the contact e-mail address and PGP key.</p></div></section>'
-    )
-    right = (
-        latest_box("Latest Reported CVEs", data["reported"], "reported", root, ctx)
-        + latest_box("Latest Security Advisories", data["advisories"], "advisories", root, ctx)
-        + latest_box("Latest Patches", data["patches"], "patches", root, ctx)
-    )
-    body = (
-        '<div class="cols">'
-        + quick_links(root, ctx, "home")
-        + f'<main id="content" tabindex="-1">{center}</main>'
-        + f'<aside aria-label="Latest entries">{right}</aside></div>'
-    )
+    body = f'<div class="cols">{side_menu(root, ctx, "home")}<main id="content" tabindex="-1">{main}</main></div>'
+    title = f"{SITE_NAME}: vulnerability disclosures and security advisories"
     return wrap_page(
-        ctx,
-        title="CVE Research: vulnerability disclosures and security advisories",
-        description="CVE disclosures, security advisories and patches by Stalin S.",
-        root=root,
-        current="home",
-        body=body,
+        ctx, title=title, description=SITE_DESCRIPTION, root=root, current="home", body=body, path="index.html",
+        ld=[website_ld(ctx), {**person_ld(ctx), "@id": ctx.author_url + "#person"}],
     )
 
 
@@ -322,17 +493,20 @@ def build_list(ctx: Ctx, data: dict, section: dict) -> str:
         rows = []
         for e in entries:
             slug = quote(ctx.slugs[(key, e["id"])])
-            date = f'<td>{esc(e["date"])}</td>' if key == "advisories" else ""
+            new = " " + img(root, "new.svg", 30, 12, "New", "newtag") if ctx.is_new(e["when"]) else ""
             rows.append(
-                f'<tr data-sev="{sev_class(e["severity"])}"><td class="id"><a href="{slug}.html">{esc(e["id"])}</a></td>'
-                f'<td>{inline(e["description"])}</td>{date}<td class="sev">{sev_cell(e["severity"])}</td></tr>'
+                f'<tr data-sev="{sev_class(e["severity"])}"><td class="id"><a href="{slug}.html">{esc(e["id"])}</a>{new}</td>'
+                f'<td>{inline(e["description"])}</td><td class="date">{esc(when_label(e))}</td>'
+                f'<td class="sev">{sev_cell(e["severity"])}</td></tr>'
             )
-        head_date = '<th scope="col">Published</th>' if key == "advisories" else ""
         table = (
             '<div class="tablewrap"><table class="data"><thead><tr>'
-            f'<th scope="col">{esc(section["id_header"])}</th><th scope="col">Description</th>{head_date}'
-            '<th scope="col">Severity</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table></div>"
+            f'<th scope="col">{esc(section["id_header"])}</th><th scope="col">Description</th>'
+            '<th scope="col">Date</th><th scope="col">Severity</th></tr></thead><tbody>'
+            + "".join(rows)
+            + "</tbody></table></div>"
             '<p id="filter-empty" class="empty" hidden>No entries match your search.</p>'
+            '<p class="note">Date is the publication date when the entry states one, otherwise the day it was added to this archive.</p>'
         )
         toolbar = (
             '<div class="filterbar">'
@@ -346,20 +520,31 @@ def build_list(ctx: Ctx, data: dict, section: dict) -> str:
         table = '<p class="empty">No entries yet.</p>'
         toolbar = ""
     body = (
-        '<div class="cols two">'
-        + quick_links(root, ctx, key)
-        + '<main id="content" tabindex="-1">'
+        f'<div class="cols">{side_menu(root, ctx, key)}<main id="content" tabindex="-1">'
         f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; {esc(section["title"])}</p>'
-        f'<h1 class="page-title">{esc(section["title"])}</h1><p class="page-lead">{esc(section["blurb"])}</p>'
-        f"{toolbar}{table}</main></div>"
+        f'<h1 class="welcome">{img(root, section["icon"], 32, 32)}<span>{esc(section["title"])}</span></h1>'
+        f'<p class="page-lead">{esc(section["blurb"])}</p>{toolbar}{table}</main></div>'
     )
+    path = f"{key}/index.html"
+    item_list = {
+        "@type": "ItemList",
+        "numberOfItems": len(entries),
+        "itemListElement": [
+            {"@type": "ListItem", "position": i, "name": plain(f'{e["id"]}: {e["description"]}'),
+             "url": ctx.abs(f'{key}/{ctx.slugs[(key, e["id"])]}.html')}
+            for i, e in enumerate(entries, 1)
+        ],
+    }
     return wrap_page(
         ctx,
-        title=f'{section["title"]}: CVE Research',
+        title=f'{section["title"]} | {SITE_NAME}',
         description=section["blurb"],
-        root=root,
-        current=key,
-        body=body,
+        root=root, current=key, body=body, path=path,
+        ld=[
+            {"@type": "CollectionPage", "name": section["title"], "url": ctx.abs(path),
+             "description": section["blurb"], "isPartOf": {"@id": ctx.abs("") + "#website"}, "mainEntity": item_list},
+            breadcrumb_ld(ctx, [("Home", ""), (section["title"], path)]),
+        ],
     )
 
 
@@ -373,44 +558,63 @@ def build_detail(ctx: Ctx, data: dict, section: dict, entry: dict, source: Path)
         (section["id_header"] if key != "advisories" else "Advisory", esc(entry["id"])),
         ("Severity", sev_cell(entry["severity"])),
     ]
-    if entry["date"]:
-        meta.append(("Published", esc(entry["date"])))
+    if entry["when"]:
+        label = "Published" if entry["date"] else "Added to archive"
+        meta.append((label, esc(when_label(entry))))
     meta.append(("Source file", f'<a href="{esc(src_url)}">View on GitHub</a>'))
     rows = "".join(f'<tr><th scope="row">{k}</th><td>{v}</td></tr>' for k, v in meta)
+    slug = ctx.slugs[(key, entry["id"])]
+    path = f"{key}/{slug}.html"
     body = (
-        '<div class="cols two">'
-        + quick_links(root, ctx, key)
-        + '<main id="content" tabindex="-1">'
+        f'<div class="cols">{side_menu(root, ctx, key)}<main id="content" tabindex="-1">'
         f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; '
         f'<a href="index.html">{esc(section["title"])}</a> &gt; {esc(entry["id"])}</p>'
         f'<table class="meta"><tbody>{rows}</tbody></table><article class="prose">{content}</article></main></div>'
     )
+    title = f'{entry["id"]}: {plain(short(entry["description"], 50))} | {SITE_NAME}'
+    article = {
+        "@type": "TechArticle",
+        "headline": plain(f'{entry["id"]}: {entry["description"]}')[:110],
+        "description": plain(entry["description"]),
+        "url": ctx.abs(path),
+        "mainEntityOfPage": ctx.abs(path),
+        "inLanguage": "en",
+        "author": person_ld(ctx),
+        "publisher": person_ld(ctx),
+        "isPartOf": {"@id": ctx.abs("") + "#website"},
+        "image": ctx.abs(OG_IMAGE),
+        "articleSection": section["title"],
+    }
+    if entry["date"]:
+        article["datePublished"] = entry["date"]
+    if entry["modified"]:
+        article["dateModified"] = entry["modified"]
     return wrap_page(
-        ctx,
-        title=f'{entry["id"]}: {entry["description"]}'.replace("`", ""),
-        description=entry["description"],
-        root=root,
-        current=key,
-        body=body,
+        ctx, title=title, description=f'{entry["id"]}: {entry["description"]}. Severity: {entry["severity"]}.',
+        root=root, current=key, body=body, path=path, og_type="article",
+        ld=[article, breadcrumb_ld(ctx, [("Home", ""), (section["title"], f"{key}/index.html"), (entry["id"], path)])],
     )
 
 
 def build_security(ctx: Ctx, data: dict, text: str) -> str:
     root = ""
+    # The page supplies its own h1, so take the file's leading heading (if any) and use it as that h1.
+    m = re.match(r"\A\s*#{1,2}[ \t]*(.+?)[ \t]*\n", text)
+    heading = m.group(1) if m else "Security Policy"
+    if m:
+        text = text[m.end():]
     body = (
-        '<div class="cols two">'
-        + quick_links(root, ctx, "security")
-        + '<main id="content" tabindex="-1">'
+        f'<div class="cols">{side_menu(root, ctx, "security")}<main id="content" tabindex="-1">'
         '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Security Policy</p>'
+        f'<h1 class="welcome">{img(root, "icon-lock.svg", 32, 32)}<span>{esc(heading)}</span></h1>'
         f'<article class="prose">{render_markdown(text, "", root, ctx)}</article></main></div>'
     )
     return wrap_page(
-        ctx,
-        title="Security Policy: CVE Research",
-        description="How to report a vulnerability responsibly.",
-        root=root,
-        current="security",
-        body=body,
+        ctx, title=f"Security Policy | {SITE_NAME}", description="How to report a vulnerability responsibly: contact e-mail address and PGP key.",
+        root=root, current="security", body=body, path="security.html",
+        ld=[{"@type": "WebPage", "name": "Security Policy", "url": ctx.abs("security.html"),
+             "isPartOf": {"@id": ctx.abs("") + "#website"}},
+            breadcrumb_ld(ctx, [("Home", ""), ("Security Policy", "security.html")])],
     )
 
 
@@ -425,27 +629,126 @@ def build_sitemap_page(ctx: Ctx, data: dict) -> str:
         )
         groups.append(f'<h2><a href="{s["key"]}/index.html">{esc(s["title"])}</a></h2><ul>{links}</ul>')
     body = (
-        '<div class="cols two">'
-        + quick_links(root, ctx, "sitemap")
-        + '<main id="content" tabindex="-1"><h1 class="page-title">Sitemap</h1>'
+        f'<div class="cols">{side_menu(root, ctx, "sitemap")}<main id="content" tabindex="-1">'
+        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Sitemap</p>'
+        '<h1 class="welcome"><span>Sitemap</span></h1>'
+        '<p>Machine-readable versions: <a href="sitemap.xml">sitemap.xml</a>, <a href="feed.xml">RSS feed</a>, '
+        '<a href="feed.json">JSON feed</a>.</p>'
         f'<article class="prose">{"".join(groups)}</article></main></div>'
     )
     return wrap_page(
-        ctx, title="Sitemap: CVE Research", description="All pages on this site.",
-        root=root, current="sitemap", body=body,
+        ctx, title=f"Sitemap | {SITE_NAME}", description="Every page on this site.",
+        root=root, current="sitemap", body=body, path="sitemap.html",
     )
 
 
 def build_404(ctx: Ctx, data: dict) -> str:
     root = ctx.base  # 404 is served from any path, so use absolute links
     body = (
-        '<div class="cols one"><main id="content" tabindex="-1"><div class="box">'
-        '<h2>Page not found</h2><div class="box-body"><p>The page you requested does not exist or has moved.</p>'
-        f'<p><a href="{root}index.html">Go to the home page</a></p></div></div></main></div>'
+        '<div class="cols one"><main id="content" tabindex="-1"><h1 class="welcome"><span>Page not found</span></h1>'
+        '<p>The page you requested does not exist or has moved.</p>'
+        f'<p><a href="{root}index.html">Go to the home page</a> or '
+        f'<a href="{root}sitemap.html">browse the sitemap</a>.</p></main></div>'
     )
     return wrap_page(
-        ctx, title="Page not found: CVE Research", description="Page not found.",
-        root=root, current="", body=body,
+        ctx, title=f"Page not found | {SITE_NAME}", description="Page not found.",
+        root=root, current="", body=body, path="404.html", robots="noindex,follow",
+    )
+
+
+# --------------------------------------------------------------------------- feeds & sitemap
+
+
+def feed_items(ctx: Ctx, data: dict) -> list[dict]:
+    items = []
+    for s in SECTIONS:
+        for e in data[s["key"]]:
+            path = f'{s["key"]}/{ctx.slugs[(s["key"], e["id"])]}.html'
+            items.append(
+                {
+                    "id": e["id"],
+                    "url": ctx.abs(path),
+                    "title": plain(f'{e["id"]}: {e["description"]}'),
+                    "summary": plain(f'{e["description"]} Severity: {e["severity"]}.'),
+                    "section": s["title"],
+                    "severity": e["severity"],
+                    "when": e["when"],
+                    "modified": e["modified"],
+                }
+            )
+    items.sort(key=lambda i: (i["when"], i["id"]), reverse=True)
+    return items[:FEED_LIMIT]
+
+
+def rfc822(day: str) -> str:
+    d = date.fromisoformat(day)
+    return format_datetime(datetime(d.year, d.month, d.day, tzinfo=timezone.utc), usegmt=True)
+
+
+def build_rss(ctx: Ctx, items: list[dict]) -> str:
+    x = xml_escape
+    out = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+        "<channel>",
+        f"<title>{x(SITE_NAME)}</title>",
+        f"<link>{x(ctx.abs(''))}</link>",
+        f"<description>{x(SITE_DESCRIPTION)}</description>",
+        "<language>en</language>",
+        f"<lastBuildDate>{rfc822(ctx.built)}</lastBuildDate>",
+        "<generator>scripts/build_site.py</generator>",
+        f'<atom:link href="{x(ctx.abs("feed.xml"))}" rel="self" type="application/rss+xml"/>',
+    ]
+    for i in items:
+        out.append("<item>")
+        out.append(f"<title>{x(i['title'])}</title>")
+        out.append(f"<link>{x(i['url'])}</link>")
+        out.append(f'<guid isPermaLink="true">{x(i["url"])}</guid>')
+        if i["when"]:
+            out.append(f"<pubDate>{rfc822(i['when'])}</pubDate>")
+        out.append(f"<category>{x(i['section'])}</category>")
+        out.append(f"<description>{x(i['summary'])}</description>")
+        out.append("</item>")
+    out += ["</channel>", "</rss>", ""]
+    return "\n".join(out)
+
+
+def build_json_feed(ctx: Ctx, items: list[dict]) -> str:
+    feed = {
+        "version": "https://jsonfeed.org/version/1.1",
+        "title": SITE_NAME,
+        "home_page_url": ctx.abs(""),
+        "feed_url": ctx.abs("feed.json"),
+        "description": SITE_DESCRIPTION,
+        "language": "en",
+        "authors": [{"name": AUTHOR_NAME, "url": ctx.author_url}],
+        "items": [],
+    }
+    for i in items:
+        item = {
+            "id": i["url"],
+            "url": i["url"],
+            "title": i["title"],
+            "summary": i["summary"],
+            "content_text": i["summary"],
+            "tags": [i["section"], i["severity"]],
+        }
+        if i["when"]:
+            item["date_published"] = f'{i["when"]}T00:00:00Z'
+        if i["modified"]:
+            item["date_modified"] = f'{i["modified"]}T00:00:00Z'
+        feed["items"].append(item)
+    return json.dumps(feed, ensure_ascii=False, indent=2) + "\n"
+
+
+def build_sitemap_xml(ctx: Ctx, pages: list[tuple[str, str]]) -> str:
+    urls = []
+    for path, lastmod in pages:
+        lm = f"<lastmod>{lastmod}</lastmod>" if lastmod else ""
+        urls.append(f"<url><loc>{xml_escape(ctx.abs(path))}</loc>{lm}</url>")
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(urls) + "</urlset>\n"
     )
 
 
@@ -484,12 +787,16 @@ def build(root_dir: Path, out: Path, ctx: Ctx) -> dict:
             used.add(slug.lower())
             ctx.slugs[(s["key"], e["id"])] = slug
             ctx.pages[f'{s["key"]}/{e["id"]}.md'] = f'{s["key"]}/{slug}.html'
-            sources[(s["key"], e["id"])] = next(
-                p for p in folder.iterdir() if p.is_file() and p.stem == e["id"] and p.suffix.lower() == ".md"
-            )
+            src = next(p for p in folder.iterdir() if p.is_file() and p.stem == e["id"] and p.suffix.lower() == ".md")
+            sources[(s["key"], e["id"])] = src
+            e["added"], e["modified"] = git_dates(root_dir, f'{s["key"]}/{src.name}')
+            e["when"] = e["date"] or e["added"]
+        # Newest first by real date; entries without any date keep the README order.
+        data[s["key"]].sort(key=lambda e: e["when"], reverse=True)
 
     prepare_out(out)
     shutil.copytree(SITE_SRC / "static", out / "static")
+    shutil.copy2(SITE_SRC / "static" / "favicon.ico", out / "favicon.ico")
 
     readme = (root_dir / "README.md").read_text(encoding="utf-8") if (root_dir / "README.md").exists() else ""
     security = (
@@ -498,30 +805,27 @@ def build(root_dir: Path, out: Path, ctx: Ctx) -> dict:
         else "# Security Policy\n"
     )
 
+    newest = max((e["when"] for v in data.values() for e in v), default="")
+    _, sec_mod = git_dates(root_dir, "SECURITY.md")
+    pages: list[tuple[str, str]] = [("index.html", newest), ("security.html", sec_mod), ("sitemap.html", newest)]
     write(out, "index.html", build_home(ctx, data, readme))
     write(out, "security.html", build_security(ctx, data, security))
     write(out, "sitemap.html", build_sitemap_page(ctx, data))
     write(out, "404.html", build_404(ctx, data))
-    pages = ["index.html", "security.html", "sitemap.html"]
     for s in SECTIONS:
+        entries = data[s["key"]]
         write(out, f'{s["key"]}/index.html', build_list(ctx, data, s))
-        pages.append(f'{s["key"]}/index.html')
-        for e in data[s["key"]]:
+        pages.append((f'{s["key"]}/index.html', max((e["when"] for e in entries), default="")))
+        for e in entries:
             rel = f'{s["key"]}/{ctx.slugs[(s["key"], e["id"])]}.html'
             write(out, rel, build_detail(ctx, data, s, e, sources[(s["key"], e["id"])]))
-            pages.append(rel)
+            pages.append((rel, e["modified"] or e["when"]))
 
-    if ctx.site_url:
-        urls = "".join(f"<url><loc>{esc(ctx.site_url + '/' + quote(p))}</loc></url>" for p in pages)
-        write(
-            out,
-            "sitemap.xml",
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n',
-        )
-        write(out, "robots.txt", f"User-agent: *\nAllow: /\nSitemap: {ctx.site_url}/sitemap.xml\n")
-    else:
-        write(out, "robots.txt", "User-agent: *\nAllow: /\n")
+    items = feed_items(ctx, data)
+    write(out, "feed.xml", build_rss(ctx, items))
+    write(out, "feed.json", build_json_feed(ctx, items))
+    write(out, "sitemap.xml", build_sitemap_xml(ctx, pages))
+    write(out, "robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {ctx.abs('sitemap.xml')}\n")
     return data
 
 
@@ -532,7 +836,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO), help="owner/name")
     p.add_argument("--branch", default="main")
     p.add_argument("--base", default=os.environ.get("SITE_BASE", "/"), help="URL path prefix (used by 404.html)")
-    p.add_argument("--site-url", default=os.environ.get("SITE_URL", ""), help="absolute site URL (enables sitemap.xml)")
+    p.add_argument("--site-url", default=os.environ.get("SITE_URL", ""), help="absolute site URL (default: the repo's github.io address)")
     args = p.parse_args(argv)
 
     out = args.out or (args.root / "_site")
