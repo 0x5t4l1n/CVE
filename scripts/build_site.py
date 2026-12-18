@@ -472,7 +472,7 @@ def build_home(ctx: Ctx, data: dict, readme: str) -> str:
         f'<div>{block("advisories", "Latest Security Advisories")}{block("patches", "Latest Patches", 3)}</div></div>'
         '<div class="twocol actions">'
         '<section><h2 class="sect">' + img(root, "icon-lock.svg", 32, 32) + "<span>Report a vulnerability</span></h2>"
-        "<p>Found a security issue in one of my projects? The security policy has the contact e-mail address and PGP key.</p>"
+        "<p>Found a security issue in one of my projects? The security policy has the contact e-mail address.</p>"
         f'<p><a href="{root}security.html">{img(root, "button-report.svg", 196, 38, "Report a vulnerability")}</a></p></section>'
         '<section><h2 class="sect">' + img(root, "icon-doc.svg", 32, 32) + "<span>Subscribe</span></h2>"
         "<p>New entries are published as a feed. Add one of these to your feed reader.</p>"
@@ -614,7 +614,7 @@ def build_security(ctx: Ctx, data: dict, text: str) -> str:
         f'<article class="prose">{render_markdown(text, "", root, ctx)}{removal_policy_html(ctx)}</article></main></div>'
     )
     return wrap_page(
-        ctx, title=f"Security Policy | {SITE_NAME}", description="How to report a vulnerability responsibly: contact e-mail address and PGP key.",
+        ctx, title=f"Security Policy | {SITE_NAME}", description="How to report a vulnerability responsibly: contact e-mail address.",
         root=root, current="security", body=body, path="security.html",
         ld=[{"@type": "WebPage", "name": "Security Policy", "url": ctx.abs("security.html"),
              "isPartOf": {"@id": ctx.abs("") + "#website"}},
