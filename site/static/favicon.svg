@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="CR"><rect width="32" height="32" fill="#123a7a"/><text x="16" y="22" text-anchor="middle" font-family="Verdana,Arial,sans-serif" font-size="15" font-weight="bold" fill="#fff">CR</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 -12 120 120">
+  <title>w4nn4d13</title>
+  <style>
+    .ink { fill: #0b0c0c; }
+    @media (prefers-color-scheme: dark) { .ink { fill: #fff; } }
+  </style>
+  <path fill="#ff4d1d" d="M12.2 38 34.2 38 39.2 56 17.2 56Z"/>
+  <path class="ink" d="M4 8 26 8 33.1 34 11.2 34ZM49 8 71 8 78.5 34 41.5 34ZM94 8 116 8 108.8 34 86.9 34ZM24.2 38 46.2 38 49.2 48.9 52.3 38 91.7 38 94.8 48.9 97.8 38 119.8 38 114.8 56 74.8 56 72 46.3 69.2 56 29.2 56ZM18.3 60 56.1 60 48 88 26 88ZM63.9 60 101.7 60 94 88 72 88Z"/>
+</svg>

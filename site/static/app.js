@@ -25,34 +25,116 @@
     });
   });
 
-  // List filter: text search, severity select, reset button.
-  var q = document.getElementById("filter-q");
-  var sev = document.getElementById("filter-sev");
-  var reset = document.getElementById("filter-reset");
-  var rows = Array.prototype.slice.call(document.querySelectorAll("table.data tbody tr[data-sev]"));
-  var count = document.getElementById("filter-count");
-  var empty = document.getElementById("filter-empty");
-  function run() {
-    var text = q ? q.value.trim().toLowerCase() : "";
-    var s = sev ? sev.value : "";
-    var shown = 0;
-    rows.forEach(function (r) {
-      var ok = (!text || r.textContent.toLowerCase().indexOf(text) !== -1) && (!s || r.getAttribute("data-sev") === s);
-      r.hidden = !ok;
-      if (ok) { shown++; }
+  // Phone menu. Without JavaScript the links simply stay visible.
+  var menu = document.querySelector(".menu");
+  if (menu) {
+    root.classList.add("js");
+    menu.hidden = false;
+    var open = function (on) { menu.setAttribute("aria-expanded", String(on)); };
+    menu.addEventListener("click", function () { open(menu.getAttribute("aria-expanded") !== "true"); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && menu.getAttribute("aria-expanded") === "true") { open(false); menu.focus(); }
     });
-    if (count) { count.textContent = "Showing " + shown + " of " + rows.length; }
-    if (empty) { empty.hidden = shown !== 0; }
   }
-  if (q) { q.addEventListener("input", run); }
-  if (sev) { sev.addEventListener("change", run); }
-  if (reset) {
-    reset.addEventListener("click", function () {
-      if (q) { q.value = ""; }
-      if (sev) { sev.value = ""; }
+
+  // The logo slips every 4 seconds. This button stops it, and the choice is remembered.
+  var motion = document.querySelector(".motion");
+  if (motion) {
+    var still = function (on) {
+      root.toggleAttribute("data-still", on);
+      motion.textContent = on ? "Play motion" : "Pause motion";
+    };
+    motion.hidden = false;
+    still(get("logo-still") === "1");
+    motion.addEventListener("click", function () {
+      var on = !root.hasAttribute("data-still");
+      still(on);
+      set("logo-still", on ? "1" : "0");
+    });
+  }
+
+  // List filter: text search, severity, type, reset button.
+  var bar = document.querySelector(".filterbar");
+  if (bar) {
+    var q = document.getElementById("filter-q");
+    var sev = document.getElementById("filter-sev");
+    var kind = document.getElementById("filter-kind");
+    var rows = Array.prototype.slice.call(document.querySelectorAll(".rows > li"));
+    var run = function () {
+      var text = q.value.trim().toLowerCase();
+      var shown = 0;
+      rows.forEach(function (r) {
+        var ok = (!text || r.textContent.toLowerCase().indexOf(text) !== -1) &&
+          (!sev.value || r.getAttribute("data-sev") === sev.value) &&
+          (!kind || !kind.value || r.getAttribute("data-kind") === kind.value);
+        r.hidden = !ok;
+        if (ok) { shown++; }
+      });
+      document.getElementById("filter-count").textContent = "Showing " + shown + " of " + rows.length;
+      document.getElementById("filter-empty").hidden = shown !== 0;
+    };
+    q.addEventListener("input", run);
+    sev.addEventListener("change", run);
+    if (kind) { kind.addEventListener("change", run); }
+    document.getElementById("filter-reset").addEventListener("click", function () {
+      q.value = "";
+      sev.value = "";
+      if (kind) { kind.value = ""; }
       run();
-      if (q) { q.focus(); }
+      q.focus();
     });
+    bar.hidden = false;
+    run();
   }
-  if (rows.length) { run(); }
+
+  if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) { return; }
+
+  // Headings spin into place like combination wheels, then go back to plain text.
+  var GLYPHS = "ACEHKNRSTX0123456789";
+  function dial(el) {
+    var text = el.textContent;
+    var last;
+    el.textContent = "";
+    var spoken = document.createElement("span");
+    spoken.className = "sr-only";
+    spoken.textContent = text;
+    var show = document.createElement("span");
+    show.setAttribute("aria-hidden", "true");
+    var n = 0;
+    text.split(" ").forEach(function (word, w) {
+      if (w) { show.append(" "); }
+      var box = document.createElement("span");
+      box.className = "wheel-word";
+      Array.from(word).forEach(function (letter) {
+        var wheel = document.createElement("span");
+        var strip = document.createElement("span");
+        var turns = 3 + (n % 3);
+        wheel.className = "wheel";
+        strip.className = "wheel-strip";
+        for (var k = 1; k <= turns; k++) {
+          var ghost = document.createElement("i");
+          ghost.style.top = -k * 100 + "%";
+          ghost.textContent = GLYPHS[(n * 7 + k * 5) % GLYPHS.length];
+          strip.append(ghost);
+        }
+        strip.append(letter);
+        wheel.append(strip);
+        box.append(wheel);
+        last = strip.animate(
+          [{ transform: "translateY(" + turns * 100 + "%)" }, { transform: "none" }],
+          { duration: 1000, delay: n * 28, easing: "cubic-bezier(0.7, 0, 0.2, 1)", fill: "backwards" }
+        );
+        n++;
+      });
+      show.append(box);
+    });
+    el.append(spoken, show);
+    if (last) { last.onfinish = function () { el.textContent = text; }; }
+  }
+  document.fonts.ready.then(function () { document.querySelectorAll("[data-dial]").forEach(dial); });
+
+  var turn = document.querySelector(".dial-turn");
+  if (turn) {
+    addEventListener("scroll", function () { turn.style.transform = "rotate(" + scrollY * 0.3 + "deg)"; }, { passive: true });
+  }
 })();
