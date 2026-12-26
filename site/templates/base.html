@@ -8,68 +8,63 @@
 <meta name="description" content="{{description}}">
 <link rel="icon" href="{{root}}static/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/svg+xml" href="{{root}}static/favicon.svg">
+<link rel="preload" href="{{root}}static/fonts/dela-gothic-one.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{root}}static/style.css">
 {{head_extra}}
 <script src="{{root}}static/app.js" defer></script>
 </head>
 <body>
-<div class="page">
+<a class="skip" href="#content">Skip to main content</a>
 
-<p class="skip"><a href="#content">Skip to main content</a></p>
-
-<header>
-<div class="topbar">
-  <span class="topbar-right">
-    <span class="fontctl" role="group" aria-label="Text size">
-      Text size:
-      <button type="button" data-font="-1" aria-pressed="false" aria-label="Smaller text" title="Smaller text">A-</button>
-      <button type="button" data-font="0" aria-pressed="true" aria-label="Normal text size" title="Normal text size">A</button>
-      <button type="button" data-font="1" aria-pressed="false" aria-label="Larger text" title="Larger text">A+</button>
-    </span>
-    <span class="toplinks"><a href="{{root}}sitemap.html">Sitemap</a> | <a href="{{root}}security.html">Contact</a></span>
-  </span>
-</div>
-
-<div class="banner">
-  <a class="banner-link" href="{{root}}index.html">
-    <img class="banner-art" src="{{root}}static/img/banner-art.svg" width="1000" height="108" alt="" fetchpriority="high">
-    <span class="banner-text">
-      <span class="banner-title">CVE Research</span>
-      <span class="banner-sub">Vulnerability Disclosures and Security Advisories</span>
-      <span class="banner-by">Maintained by Stalin S (0x5t4l1n)</span>
-    </span>
+<header class="top">
+  <a class="mark" href="{{root}}index.html">
+    <svg class="logo" viewBox="4 8 116 80" width="61" height="42" aria-hidden="true" focusable="false">
+      <path class="logo-ghost" d="M4 8 26 8 37.2 48.9 49 8 71 8 82.8 48.9 94 8 116 8 94 88 72 88 60 46.3 48 88 26 88Z"/>
+      <path class="logo-top" d="M4 8 26 8 33.1 34 11.2 34ZM49 8 71 8 78.5 34 41.5 34ZM94 8 116 8 108.8 34 86.9 34Z"/>
+      <g class="logo-mid"><path class="logo-hot" d="M12.2 38 34.2 38 39.2 56 17.2 56Z"/><path d="M24.2 38 46.2 38 49.2 48.9 52.3 38 91.7 38 94.8 48.9 97.8 38 119.8 38 114.8 56 74.8 56 72 46.3 69.2 56 29.2 56Z"/></g>
+      <path class="logo-low" d="M18.3 60 56.1 60 48 88 26 88ZM63.9 60 101.7 60 94 88 72 88Z"/>
+    </svg>
+    <span>CVE Research</span>
   </a>
-</div>
-
-<nav class="mainnav" aria-label="Main">
-  <ul>{{nav}}</ul>
-</nav>
+  <button type="button" class="menu" aria-expanded="false" aria-controls="nav" hidden>Menu</button>
+  <nav id="nav" aria-label="Main">
+    <ul>{{nav}}<li><a class="out" href="https://w4nn4d13.in/">w4nn4d13.in</a></li></ul>
+  </nav>
 </header>
 
 {{body}}
 
-<footer class="footer">
-  <p class="footer-links">
-    <a href="{{root}}index.html">Home</a> |
-    <a href="{{root}}reported/index.html">Reported CVEs</a> |
-    <a href="{{root}}advisories/index.html">Security Advisories</a> |
-    <a href="{{root}}patches/index.html">Patched</a> |
-    <a href="{{root}}security.html">Security Policy</a> |
-    <a href="{{root}}content-removal.html">Content Removal</a> |
-    <a href="{{root}}sitemap.html">Sitemap</a>
-  </p>
-  <p class="footer-links">
-    <a href="{{root}}feed.xml">RSS feed</a> |
-    <a href="{{root}}feed.json">JSON feed</a> |
-    <a href="{{repo_url}}">Source on GitHub</a>
-  </p>
-  <p>Contents are published and maintained by Stalin S. This is a personal research site and is not affiliated with
-  any government agency, CNA or vendor. Provided for information and defensive purposes.</p>
-  <p class="removal"><strong>Content removal:</strong> to request removal or correction of any entry on this site, e-mail
-  <a href="mailto:{{contact}}?subject=Content%20removal%20request">{{contact}}</a> with the page address and the reason.</p>
-  <p>Page generated {{built}} from the repository files.</p>
+<footer class="foot">
+  <div class="foot-grid">
+    <ul class="foot-links">
+      <li><a href="{{root}}reported/index.html">Reported CVEs</a></li>
+      <li><a href="{{root}}advisories/index.html">Security Advisories</a></li>
+      <li><a href="{{root}}patches/index.html">Patched</a></li>
+      <li><a href="{{root}}security.html">Security Policy</a></li>
+      <li><a href="{{root}}content-removal.html">Content Removal</a></li>
+    </ul>
+    <ul class="foot-links">
+      <li><a href="{{root}}sitemap.html">Sitemap</a></li>
+      <li><a href="{{root}}feed.xml">RSS feed</a></li>
+      <li><a href="{{root}}feed.json">JSON feed</a></li>
+      <li><a href="{{repo_url}}">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-text">
+      <p>Contents are published and maintained by Stalin S. This is a personal research site and is not affiliated with
+      any government agency, CNA or vendor. Provided for information and defensive purposes.</p>
+      <p><strong>Content removal:</strong> to request removal or correction of any entry on this site, e-mail
+      <a href="mailto:{{contact}}?subject=Content%20removal%20request">{{contact}}</a> with the page address and the reason.</p>
+      <p>Page generated {{built}} from the repository files.</p>
+      <div class="fontctl" role="group" aria-label="Text size">
+        <span aria-hidden="true">Text size</span>
+        <button type="button" data-font="-1" aria-pressed="false" aria-label="Smaller text">A-</button>
+        <button type="button" data-font="0" aria-pressed="true" aria-label="Normal text size">A</button>
+        <button type="button" data-font="1" aria-pressed="false" aria-label="Larger text">A+</button>
+      </div>
+      <button type="button" class="motion" hidden>Pause motion</button>
+    </div>
+  </div>
+  <a class="sign" href="https://w4nn4d13.in/" aria-label="Go to w4nn4d13.in">w4nn4d13</a>
 </footer>
-
-</div>
 </body>
 </html>

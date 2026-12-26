@@ -65,21 +65,18 @@ SECTIONS = (
         "key": "reported",
         "title": "Reported CVEs",
         "id_header": "CVE",
-        "icon": "icon-bug.svg",
         "blurb": "Vulnerabilities discovered and reported by Stalin S. that have an assigned CVE ID.",
     },
     {
         "key": "advisories",
         "title": "Security Advisories",
         "id_header": "Advisory",
-        "icon": "icon-doc.svg",
         "blurb": "Public advisories (GHSA, vendor advisories and similar) that do not have a CVE ID.",
     },
     {
         "key": "patches",
         "title": "Patched",
         "id_header": "CVE",
-        "icon": "icon-patch.svg",
         "blurb": "Vulnerabilities where Stalin S. coordinated and applied the fix.",
     },
 )
@@ -323,7 +320,7 @@ def head_extra(ctx: Ctx, *, path: str, title: str, description: str, og_type: st
     parts += [
         f'<meta name="robots" content="{robots}">',
         f'<meta name="author" content="{esc(AUTHOR_NAME)}">',
-        '<meta name="theme-color" content="#4d4d4d">',
+        '<meta name="theme-color" content="#101114">',
         f'<meta property="og:site_name" content="{esc(SITE_NAME)}">',
         '<meta property="og:locale" content="en_US">',
         f'<meta property="og:type" content="{og_type}">',
@@ -348,21 +345,18 @@ def head_extra(ctx: Ctx, *, path: str, title: str, description: str, og_type: st
 
 # --------------------------------------------------------------------------- page pieces
 
+SEV_ORDER = ("critical", "high", "medium", "low", "pending", "na")
 
-def img(root: str, name: str, w: int, h: int, alt: str = "", cls: str = "", extra: str = "") -> str:
-    c = f' class="{cls}"' if cls else ""
-    return f'<img{c} src="{root}static/img/{name}" width="{w}" height="{h}" alt="{esc(alt)}"{extra}>'
+
+def sev_group(text: str) -> str:
+    """Severity used for colour and filtering. "Moderate" and "Medium" are the same level."""
+    s = sev_class(text)
+    return "medium" if s == "moderate" else s
 
 
 def nav_html(root: str, current: str) -> str:
-    items = [
-        ("index.html", "Home", "home"),
-        ("reported/index.html", "Reported CVEs", "reported"),
-        ("advisories/index.html", "Security Advisories", "advisories"),
-        ("patches/index.html", "Patched", "patches"),
-        ("security.html", "Security Policy", "security"),
-        ("content-removal.html", "Content Removal", "removal"),
-    ]
+    items = [(f'{s["key"]}/index.html', s["title"], s["key"]) for s in SECTIONS]
+    items += [("security.html", "Security Policy", "security"), ("content-removal.html", "Content Removal", "removal")]
     out = []
     for href, label, key in items:
         cur = ' aria-current="page"' if key == current else ""
@@ -370,59 +364,87 @@ def nav_html(root: str, current: str) -> str:
     return "".join(out)
 
 
-def side_menu(root: str, ctx: Ctx, current: str) -> str:
-    rows = []
-    for s in SECTIONS:
-        cur = ' aria-current="page"' if s["key"] == current else ""
-        rows.append(
-            f'<li><a href="{root}{s["key"]}/index.html"{cur}><span class="pm-label">{esc(s["title"])}</span>'
-            f'{img(root, s["icon"], 32, 32)}</a></li>'
-        )
-    cur = ' aria-current="page"' if current == "security" else ""
-    rows.append(
-        f'<li><a href="{root}security.html"{cur}><span class="pm-label">Security Policy</span>'
-        f'{img(root, "icon-lock.svg", 32, 32)}</a></li>'
-    )
-    text = (
-        f'<li><a href="{root}content-removal.html">Content removal</a></li>'
-        f'<li><a href="{root}sitemap.html">Sitemap</a></li>'
-        f'<li><a href="{esc(ctx.repo_url)}">Source on GitHub</a></li>'
-        f'<li><a href="{root}feed.xml">RSS feed</a></li>'
-        f'<li><a href="{root}feed.json">JSON feed</a></li>'
-    )
-    return (
-        '<aside class="side" aria-label="Site menu"><ul class="picmenu">'
-        + "".join(rows)
-        + f'</ul><ul class="textmenu">{text}</ul></aside>'
-    )
-
-
 def when_label(e: dict) -> str:
     return pretty_date(e["when"])
 
 
-def alerts_list(entries: list, section: str, root: str, ctx: Ctx, limit: int = 5) -> str:
-    items = []
-    for e in entries[:limit]:
-        href = f"{root}{section}/{quote(ctx.slugs[(section, e['id'])])}.html"
-        new = img(root, "new.svg", 30, 12, "New", "newtag") if ctx.is_new(e["when"]) else ""
-        dt = f' <span class="adate">({esc(when_label(e))})</span>' if e["when"] else ""
-        items.append(
-            f'<li><a class="aid" href="{href}">{esc(e["id"])}</a> {new}{dt}'
-            f'<span class="adesc">{inline(short(e["description"], 120))}</span></li>'
-        )
-    return f'<ul class="alerts">{"".join(items)}</ul>'
+def sev_cell(severity: str) -> str:
+    return f'<span class="sev sev-{sev_class(severity)}">{esc(severity)}</span>'
 
 
-def more_link(section: dict, root: str) -> str:
+def dial_svg() -> str:
+    """The safe dial from w4nn4d13.in. app.js turns it as the page scrolls."""
+    ticks = "".join(
+        f'<path d="M0-196V-{168 if i % 10 == 0 else 180 if i % 5 == 0 else 186}" '
+        f'transform="rotate({i * 3.6:.1f})" stroke-width="{4 if i % 10 == 0 else 2}"/>'
+        for i in range(100)
+    )
+    numbers = "".join(f'<text y="-142" transform="rotate({i * 3.6:.0f})">{i}</text>' for i in range(0, 100, 10))
     return (
-        f'<p class="more"><a href="{root}{section["key"]}/index.html">'
-        f'{img(root, "more.svg", 44, 16, "More " + section["title"].lower())}</a></p>'
+        '<svg class="dial" viewBox="-220 -240 440 460" aria-hidden="true" focusable="false">'
+        '<path class="dial-mark" d="M-11-236H11L0-214Z"/>'
+        '<g class="dial-turn"><circle class="dial-plate" r="206"/>'
+        f'<g class="dial-ticks">{ticks}</g><g class="dial-numbers">{numbers}</g>'
+        '<circle class="dial-knob" r="104"/><circle class="dial-cap" r="70"/><path class="dial-line" d="M0-64V-30"/></g></svg>'
     )
 
 
-def sev_cell(severity: str) -> str:
-    return f'<span class="sev-{sev_class(severity)}">{esc(severity)}</span>'
+def entry_list(ctx: Ctx, data: dict, sections: list[dict], root: str) -> str:
+    """Filter bar plus one row per entry, newest first. app.js shows the bar, which needs JavaScript."""
+    rows = [(s, e) for s in sections for e in data[s["key"]]]
+    if not rows:
+        return '<p class="empty">No entries yet.</p>'
+    rows.sort(key=lambda r: r[1]["when"], reverse=True)
+    mixed = len(sections) > 1
+    items = []
+    for s, e in rows:
+        href = f'{quote(ctx.slugs[(s["key"], e["id"])])}.html'
+        if mixed:
+            href = f'{root}{s["key"]}/{href}'
+        new = ' <span class="new">New</span>' if ctx.is_new(e["when"]) else ""
+        kind = f'<span class="row-kind">{esc(s["title"])}</span>' if mixed else ""
+        when = f'<span class="row-date">{esc(when_label(e))}</span>' if e["when"] else ""
+        items.append(
+            f'<li data-sev="{sev_group(e["severity"])}" data-kind="{s["key"]}"><a href="{href}">'
+            f'<span class="row-id">{esc(e["id"])}{new}</span><span class="row-title">{inline(e["description"])}</span>'
+            f'<span class="row-meta">{sev_cell(e["severity"])}{kind}{when}</span></a></li>'
+        )
+    found = {sev_group(e["severity"]) for _, e in rows}
+    sevs = "".join(
+        f'<option value="{s}">{"N/A" if s == "na" else s.capitalize()}</option>' for s in SEV_ORDER if s in found
+    )
+    kinds = ""
+    if mixed:
+        options = "".join(f'<option value="{s["key"]}">{esc(s["title"])}</option>' for s in sections if data[s["key"]])
+        kinds = (
+            '<div class="field"><label for="filter-kind">Type</label>'
+            f'<select id="filter-kind"><option value="">All</option>{options}</select></div>'
+        )
+    return (
+        '<div class="filterbar" hidden>'
+        '<div class="field field-q"><label for="filter-q">Search</label>'
+        '<input id="filter-q" type="search" autocomplete="off"></div>'
+        '<div class="field"><label for="filter-sev">Severity</label>'
+        f'<select id="filter-sev"><option value="">All</option>{sevs}</select></div>{kinds}'
+        '<button type="button" id="filter-reset">Reset</button>'
+        '<p id="filter-count" class="count" aria-live="polite"></p></div>'
+        f'<ul class="rows">{"".join(items)}</ul>'
+        '<p id="filter-empty" class="empty" hidden>No entries match your search.</p>'
+        '<p class="note">Date is the publication date when the entry states one, otherwise the day it was added to this archive.</p>'
+    )
+
+
+def crumbs_html(root: str, *trail: tuple[str, str]) -> str:
+    links = "".join(f'<a href="{href}">{esc(label)}</a><span aria-hidden="true">/</span>' for label, href in trail)
+    return f'<nav class="crumbs" aria-label="Breadcrumb"><a href="{root}index.html">Home</a><span aria-hidden="true">/</span>{links}</nav>'
+
+
+def layout(head: str, content: str, cls: str = "") -> str:
+    """Dark heading band, then the light page."""
+    return (
+        f'<main id="content" tabindex="-1"{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}>'
+        f'<div class="band">{head}</div><div class="sheet">{content}</div></main>'
+    )
 
 
 def wrap_page(
@@ -454,32 +476,25 @@ def wrap_page(
 
 def build_home(ctx: Ctx, data: dict, readme: str) -> str:
     root = ""
-    intro = render_markdown(readme_intro(readme), "", root, ctx)
-    by = {s["key"]: s for s in SECTIONS}
-
-    def block(key: str, heading: str, limit: int = 5) -> str:
-        s = by[key]
-        body = alerts_list(data[key], key, root, ctx, limit) if data[key] else '<p class="empty">No entries yet.</p>'
-        return (
-            f'<section><h2 class="sect">{img(root, s["icon"], 32, 32)}<span>{esc(heading)}</span></h2>'
-            f"{body}{more_link(s, root)}</section>"
-        )
-
-    main = (
-        f'<h1 class="welcome">{img(root, "icon-shield.svg", 32, 32)}<span>Welcome to {SITE_NAME}</span></h1>'
-        f'<div class="intro">{intro}</div>'
-        f'<div class="twocol"><div>{block("reported", "Latest Reported CVEs")}</div>'
-        f'<div>{block("advisories", "Latest Security Advisories")}{block("patches", "Latest Patches", 3)}</div></div>'
-        '<div class="twocol actions">'
-        '<section><h2 class="sect">' + img(root, "icon-lock.svg", 32, 32) + "<span>Report a vulnerability</span></h2>"
-        "<p>Found a security issue in one of my projects? The security policy has the contact e-mail address.</p>"
-        f'<p><a href="{root}security.html">{img(root, "button-report.svg", 196, 38, "Report a vulnerability")}</a></p></section>'
-        '<section><h2 class="sect">' + img(root, "icon-doc.svg", 32, 32) + "<span>Subscribe</span></h2>"
-        "<p>New entries are published as a feed. Add one of these to your feed reader.</p>"
-        f'<p class="feedbtns"><a href="{root}feed.xml">{img(root, "feed-rss.svg", 62, 20, "RSS feed")}</a> '
-        f'<a href="{root}feed.json">{img(root, "feed-json.svg", 62, 20, "JSON feed")}</a></p></section></div>'
+    intro = render_markdown(readme_intro(readme).replace(" \u2014 ", ": "), "", root, ctx)
+    head = (
+        f'<div class="hero-text"><h1 data-dial>{SITE_NAME}</h1><div class="intro">{intro}</div>'
+        f'<p class="actions"><a class="button" href="#entries">Find an entry</a>'
+        f'<a class="button button-line" href="{root}security.html">Report a vulnerability</a></p></div>{dial_svg()}'
     )
-    body = f'<div class="cols">{side_menu(root, ctx, "home")}<main id="content" tabindex="-1">{main}</main></div>'
+    content = (
+        '<section id="entries"><h2>All entries</h2>' + entry_list(ctx, data, list(SECTIONS), root) + "</section>"
+    )
+    body = layout(head, content, "home").replace(
+        "</main>",
+        '<section class="red"><div><h2>Report a vulnerability</h2>'
+        "<p>Found a security issue in one of my projects? The security policy has the contact e-mail address.</p>"
+        f'<a class="button button-ink" href="{root}security.html">Read the security policy</a></div>'
+        "<div><h2>Subscribe</h2>"
+        "<p>New entries are published as a feed. Add one of these to your feed reader.</p>"
+        f'<p class="actions"><a class="button button-ink" href="{root}feed.xml">RSS feed</a>'
+        f'<a class="button button-ink" href="{root}feed.json">JSON feed</a></p></div></section></main>',
+    )
     title = f"{SITE_NAME}: vulnerability disclosures and security advisories"
     return wrap_page(
         ctx, title=title, description=SITE_DESCRIPTION, root=root, current="home", body=body, path="index.html",
@@ -491,44 +506,10 @@ def build_list(ctx: Ctx, data: dict, section: dict) -> str:
     key = section["key"]
     root = "../"
     entries = data[key]
-    sevs = sorted({sev_class(e["severity"]) for e in entries})
-    options = "".join(f'<option value="{s}">{s.capitalize() if s != "na" else "N/A"}</option>' for s in sevs)
-    if entries:
-        rows = []
-        for e in entries:
-            slug = quote(ctx.slugs[(key, e["id"])])
-            new = " " + img(root, "new.svg", 30, 12, "New", "newtag") if ctx.is_new(e["when"]) else ""
-            rows.append(
-                f'<tr data-sev="{sev_class(e["severity"])}"><td class="id"><a href="{slug}.html">{esc(e["id"])}</a>{new}</td>'
-                f'<td>{inline(e["description"])}</td><td class="date">{esc(when_label(e))}</td>'
-                f'<td class="sev">{sev_cell(e["severity"])}</td></tr>'
-            )
-        table = (
-            '<div class="tablewrap"><table class="data"><thead><tr>'
-            f'<th scope="col">{esc(section["id_header"])}</th><th scope="col">Description</th>'
-            '<th scope="col">Date</th><th scope="col">Severity</th></tr></thead><tbody>'
-            + "".join(rows)
-            + "</tbody></table></div>"
-            '<p id="filter-empty" class="empty" hidden>No entries match your search.</p>'
-            '<p class="note">Date is the publication date when the entry states one, otherwise the day it was added to this archive.</p>'
-        )
-        toolbar = (
-            '<div class="filterbar">'
-            '<label for="filter-q">Search:</label>'
-            '<input id="filter-q" type="search" autocomplete="off">'
-            f'<label for="filter-sev">Severity:</label><select id="filter-sev"><option value="">All</option>{options}</select>'
-            '<button type="button" id="filter-reset">Reset</button>'
-            '<span id="filter-count" class="count" aria-live="polite"></span></div>'
-        )
-    else:
-        table = '<p class="empty">No entries yet.</p>'
-        toolbar = ""
-    body = (
-        f'<div class="cols">{side_menu(root, ctx, key)}<main id="content" tabindex="-1">'
-        f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; {esc(section["title"])}</p>'
-        f'<h1 class="welcome">{img(root, section["icon"], 32, 32)}<span>{esc(section["title"])}</span></h1>'
-        f'<p class="page-lead">{esc(section["blurb"])}</p>{toolbar}{table}</main></div>'
+    head = (
+        f'{crumbs_html(root)}<h1 data-dial>{esc(section["title"])}</h1><p class="lead">{esc(section["blurb"])}</p>'
     )
+    body = layout(head, entry_list(ctx, data, [section], root))
     path = f"{key}/index.html"
     item_list = {
         "@type": "ItemList",
@@ -552,29 +533,48 @@ def build_list(ctx: Ctx, data: dict, section: dict) -> str:
     )
 
 
+# The page heading shows the ID and title, so the file's own badge and first heading are not repeated.
+_LEAD_RE = re.compile(r"\A(?:\s|!\[[^\]]*\]\([^)]*\))*#[ \t]+[^\n]*(?:\n|\Z)")
+_H2_RE = re.compile(r"<h2>(.*?)</h2>", re.S)
+
+
+def with_contents(content: str) -> tuple[str, str]:
+    """Give each h2 an id and return (content, "On this page" links)."""
+    links: list[str] = []
+
+    def mark(m: re.Match) -> str:
+        label = _TAG_RE.sub("", m.group(1))
+        ident = f"s{len(links) + 1}-{slugify(html.unescape(label)).lower()}"
+        links.append(f'<li><a href="#{esc(ident)}">{label}</a></li>')
+        return f'<h2 id="{esc(ident)}">{m.group(1)}</h2>'
+
+    content = _H2_RE.sub(mark, content)
+    if len(links) < 3:
+        return content, ""
+    return content, f'<nav class="contents" aria-label="On this page"><p>On this page</p><ul>{"".join(links)}</ul></nav>'
+
+
 def build_detail(ctx: Ctx, data: dict, section: dict, entry: dict, source: Path) -> str:
     key = section["key"]
     root = "../"
-    text = source.read_text(encoding="utf-8")
-    content = render_markdown(text, key, root, ctx)
+    text = _LEAD_RE.sub("", source.read_text(encoding="utf-8"), count=1)
+    content = re.sub(r"<(/?)h1\b", r"<\1h2", render_markdown(text, key, root, ctx))
+    content, contents = with_contents(content)
     src_url = f"{ctx.repo_url}/blob/{ctx.branch}/{key}/{quote(source.name)}"
-    meta = [
-        (section["id_header"] if key != "advisories" else "Advisory", esc(entry["id"])),
-        ("Severity", sev_cell(entry["severity"])),
-    ]
+    meta = [("Severity", sev_cell(entry["severity"]))]
     if entry["when"]:
         label = "Published" if entry["date"] else "Added to archive"
         meta.append((label, esc(when_label(entry))))
     meta.append(("Source file", f'<a href="{esc(src_url)}">View on GitHub</a>'))
-    rows = "".join(f'<tr><th scope="row">{k}</th><td>{v}</td></tr>' for k, v in meta)
+    rows = "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in meta)
     slug = ctx.slugs[(key, entry["id"])]
     path = f"{key}/{slug}.html"
-    body = (
-        f'<div class="cols">{side_menu(root, ctx, key)}<main id="content" tabindex="-1">'
-        f'<p class="crumbs">You are here: <a href="../index.html">Home</a> &gt; '
-        f'<a href="index.html">{esc(section["title"])}</a> &gt; {esc(entry["id"])}</p>'
-        f'<table class="meta"><tbody>{rows}</tbody></table><article class="prose">{content}</article></main></div>'
+    head = (
+        f'{crumbs_html(root, (section["title"], "index.html"))}'
+        f'<h1><span class="ident" data-dial>{esc(entry["id"])}</span> <span class="what">{inline(entry["description"])}</span></h1>'
+        f'<dl class="meta">{rows}</dl>'
     )
+    body = layout(head, f'{contents}<article class="prose">{content}</article>', "detail")
     title = f'{entry["id"]}: {plain(short(entry["description"], 50))} | {SITE_NAME}'
     article = {
         "@type": "TechArticle",
@@ -607,11 +607,9 @@ def build_security(ctx: Ctx, data: dict, text: str) -> str:
     heading = m.group(1) if m else "Security Policy"
     if m:
         text = text[m.end():]
-    body = (
-        f'<div class="cols">{side_menu(root, ctx, "security")}<main id="content" tabindex="-1">'
-        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Security Policy</p>'
-        f'<h1 class="welcome">{img(root, "icon-lock.svg", 32, 32)}<span>{esc(heading)}</span></h1>'
-        f'<article class="prose">{render_markdown(text, "", root, ctx)}{removal_policy_html(ctx)}</article></main></div>'
+    body = layout(
+        f'{crumbs_html(root)}<h1 data-dial>{esc(heading)}</h1>',
+        f'<article class="prose">{render_markdown(text, "", root, ctx)}{removal_policy_html(ctx)}</article>',
     )
     return wrap_page(
         ctx, title=f"Security Policy | {SITE_NAME}", description="How to report a vulnerability responsibly: contact e-mail address.",
@@ -645,13 +643,11 @@ def removal_policy_html(ctx: Ctx, level: str = "h2") -> str:
 
 def build_removal(ctx: Ctx, data: dict) -> str:
     root = ""
-    body = (
-        f'<div class="cols">{side_menu(root, ctx, "removal")}<main id="content" tabindex="-1">'
-        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Content Removal</p>'
-        f'<h1 class="welcome">{img(root, "icon-doc.svg", 32, 32)}<span>Content Removal Policy</span></h1>'
+    body = layout(
+        f'{crumbs_html(root)}<h1 data-dial>Content Removal Policy</h1>',
         f'<article class="prose">{removal_policy_html(ctx)}'
         '<p>To report a security problem in one of my projects, use the <a href="security.html">Security Policy</a> instead.</p>'
-        "</article></main></div>"
+        "</article>",
     )
     return wrap_page(
         ctx, title=f"Content Removal Policy | {SITE_NAME}",
@@ -669,18 +665,17 @@ def build_sitemap_page(ctx: Ctx, data: dict) -> str:
     for s in SECTIONS:
         links = "".join(
             f'<li><a href="{s["key"]}/{quote(ctx.slugs[(s["key"], e["id"])])}.html">{esc(e["id"])}</a> '
-            f'- {inline(short(e["description"], 100))}</li>'
+            f'{inline(e["description"])}</li>'
             for e in data[s["key"]]
         )
         groups.append(f'<h2><a href="{s["key"]}/index.html">{esc(s["title"])}</a></h2><ul>{links}</ul>')
-    body = (
-        f'<div class="cols">{side_menu(root, ctx, "sitemap")}<main id="content" tabindex="-1">'
-        '<p class="crumbs">You are here: <a href="index.html">Home</a> &gt; Sitemap</p>'
-        '<h1 class="welcome"><span>Sitemap</span></h1>'
-        '<p><a href="security.html">Security Policy</a> | <a href="content-removal.html">Content Removal Policy</a></p>'
+    body = layout(
+        f'{crumbs_html(root)}<h1 data-dial>Sitemap</h1>',
+        '<article class="prose">'
+        '<p><a href="security.html">Security Policy</a> and <a href="content-removal.html">Content Removal Policy</a></p>'
         '<p>Machine-readable versions: <a href="sitemap.xml">sitemap.xml</a>, <a href="feed.xml">RSS feed</a>, '
         '<a href="feed.json">JSON feed</a>.</p>'
-        f'<article class="prose">{"".join(groups)}</article></main></div>'
+        f'{"".join(groups)}</article>',
     )
     return wrap_page(
         ctx, title=f"Sitemap | {SITE_NAME}", description="Every page on this site.",
@@ -690,11 +685,11 @@ def build_sitemap_page(ctx: Ctx, data: dict) -> str:
 
 def build_404(ctx: Ctx, data: dict) -> str:
     root = ctx.base  # 404 is served from any path, so use absolute links
-    body = (
-        '<div class="cols one"><main id="content" tabindex="-1"><h1 class="welcome"><span>Page not found</span></h1>'
-        '<p>The page you requested does not exist or has moved.</p>'
+    body = layout(
+        "<h1 data-dial>Page not found</h1>",
+        '<article class="prose"><p>The page you requested does not exist or has moved.</p>'
         f'<p><a href="{root}index.html">Go to the home page</a> or '
-        f'<a href="{root}sitemap.html">browse the sitemap</a>.</p></main></div>'
+        f'<a href="{root}sitemap.html">browse the sitemap</a>.</p></article>'
     )
     return wrap_page(
         ctx, title=f"Page not found | {SITE_NAME}", description="Page not found.",

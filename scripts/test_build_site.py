@@ -347,43 +347,58 @@ class SeoFeedImageTests(SiteBase):
 
     def test_all_images_have_alt_size_and_exist(self):
         self.build_site()
-        count = 0
         for path in self.pages():
             pg = Page(path.read_text(encoding="utf-8"))
             for attrs, _ in pg.imgs:
-                count += 1
                 self.assertIn("alt", attrs, f"{path.name}: img without alt {attrs}")
                 self.assertTrue(attrs.get("width") and attrs.get("height"), f"{path.name}: img without size {attrs}")
                 src = attrs["src"]
                 target = (path.parent / src).resolve()
                 self.assertTrue(target.exists(), f"{path.name}: missing {src}")
-        self.assertGreater(count, 20)
         self.assertTrue((self.out / "static/img/og-image.png").exists())
 
-    def test_meaningful_images_are_clickable_with_alt_text(self):
+    def test_home_links_to_feeds_policy_and_main_site(self):
         self.build_site()
-        pg = Page(self.read("index.html"))
-        clickable = [a for a, linked in pg.imgs if linked and a.get("alt")]
-        alts = {a["alt"] for a in clickable}
-        for expected in ("Report a vulnerability", "RSS feed", "JSON feed"):
-            self.assertIn(expected, alts)
-        self.assertTrue(any(a["alt"].startswith("More ") for a in clickable))
-        banner = [a for a, linked in pg.imgs if "banner-art" in a["src"]][0]
-        self.assertTrue(any(l for a, l in pg.imgs if a is banner))
-        self.assertEqual(banner.get("fetchpriority"), "high")
-        self.assertNotIn("loading", banner)
+        home = self.read("index.html")
+        for href in ("feed.xml", "feed.json", "security.html", "https://w4nn4d13.in/"):
+            self.assertRegex(home, rf'<a [^>]*href="{re.escape(href)}"')
+
+    def test_home_lists_every_entry_with_severity_and_filters(self):
+        self.build_site()
+        home = self.read("index.html")
+        for ident in ("CVE-2026-1", "CVE-2026-2", "GHSA-aaaa-bbbb-cccc", "CVE-2026-3"):
+            self.assertIn(f"{ident}.html", home)
+        self.assertEqual(home.count('class="sev '), 4)
+        for control in ("filter-q", "filter-sev", "filter-kind", "filter-reset", "filter-count"):
+            self.assertIn(f'id="{control}"', home)
+
+    def test_moderate_and_medium_filter_together(self):
+        self.add("reported", "CVE-2026-1.md", report("CVE-2026-1", "A", "Moderate"))
+        self.add("reported", "CVE-2026-2.md", report("CVE-2026-2", "B", "Medium (5.9)"))
+        self.build()
+        page = self.read("reported/index.html")
+        self.assertEqual(page.count('data-sev="medium"'), 2)
+        self.assertEqual(page.count('<option value="medium">'), 1)
+
+    def test_report_body_keeps_everything_after_its_heading(self):
+        self.add("reported", "CVE-2026-1.md", "![b](https://e.com/b.svg)\n\n" + report("CVE-2026-1", "A", "High", "\n## Impact\n\nBad.\n"))
+        self.build()
+        page = self.read("reported/CVE-2026-1.html")
+        self.assertIn("<strong>Severity:</strong> High", page)
+        self.assertIn("Impact</h2>", page)
+        self.assertEqual(Page(page).h1, 1)
 
     def test_new_tag_only_within_window(self):
         self.build_site()
         home = self.read("index.html")
-        self.assertEqual(home.count('alt="New"'), 2)  # 2026-01-08 and 2026-01-09 vs built 2026-01-10
+        self.assertEqual(home.count('class="new"'), 2)  # 2026-01-08 and 2026-01-09 vs built 2026-01-10
         listing = self.read("reported/index.html")
-        self.assertEqual(listing.count('alt="New"'), 1)
+        self.assertEqual(listing.count('class="new"'), 1)
 
     def test_dates_are_formatted_and_labelled(self):
         self.build_site()
         self.assertIn("January 9, 2026", self.read("advisories/index.html"))
-        self.assertIn("<th scope=\"row\">Published</th>", self.read("reported/CVE-2026-1.html"))
+        self.assertIn("<dt>Published</dt>", self.read("reported/CVE-2026-1.html"))
         self.assertNotIn("Added to archive", self.read("reported/CVE-2026-1.html"))
 
     def test_security_page_has_single_h1_from_file_heading(self):
@@ -404,7 +419,7 @@ class SeoFeedImageTests(SiteBase):
         bs.build(self.root, self.out, ctx)
         self.assertIn("May 4, 2026", self.read("reported/index.html"))
         self.assertIn("Added to archive", self.read("reported/CVE-2026-9.html"))
-        self.assertIn('alt="New"', self.read("index.html"))  # 2 days old
+        self.assertIn('class="new"', self.read("index.html"))  # 2 days old
         feed = json.loads(self.read("feed.json"))
         self.assertEqual(feed["items"][0]["date_published"], "2026-05-04T00:00:00Z")
 
