@@ -45,7 +45,6 @@ Public security advisories reported by Stalin S. that do not have a CVE ID (GHSA
 <!-- AUTO-INDEX:ADVISORIES:START -->
 | Advisory | Description | Severity |
 |-----|-------------|----------|
-| [GHSA-x55v-6j96-wqwx](advisories/GHSA-x55v-6j96-wqwx.md) | SumatraPDF Heap Out-of-Bounds Read in the Bundled HEIC/AVIF Decoder (`box_iter_next`) | Low |
 | [GHSA-p5g3-j7jh-pm7r](advisories/GHSA-p5g3-j7jh-pm7r.md) | Rufus Denial of Service via Unbounded PE Offsets in `efi_image_parse()` and `FindResourceRva()` | Low (CVSS 3.3) |
 <!-- AUTO-INDEX:ADVISORIES:END -->
 
